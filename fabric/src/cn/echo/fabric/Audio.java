@@ -9,7 +9,7 @@ import javax.sound.sampled.*;
 import javazoom.jl.decoder.*;
 
 // A single track owns one decoder. The reader downloads compressed audio independently
-// so a long pause cannot stall a half-open HTTP stream. No audio files are saved.
+// so a long pause cannot stall a half-open HTTP stream.
 final class Audio {
     volatile float volume=.54f;
     volatile boolean paused;
@@ -59,15 +59,35 @@ final class Audio {
         });
     }
     static InputStream open(String value,int maxBytes)throws IOException{
-        URI u=URI.create(value);
+        URI uri=URI.create(value);
+        for(int redirects=0;redirects<=3;redirects++){
+            if(!trusted(uri))throw new IOException("Invalid media host");
+            HttpURLConnection connection=(HttpURLConnection)uri.toURL().openConnection();
+            connection.setInstanceFollowRedirects(false);
+            connection.setConnectTimeout(7000);connection.setReadTimeout(12000);
+            connection.setRequestProperty("User-Agent","EchoMusic");
+            try{
+                int status=connection.getResponseCode();
+                String target=connection.getHeaderField("Location");
+                if(status>=300&&status<400&&target!=null){
+                    uri=uri.resolve(target);connection.disconnect();continue;
+                }
+                if(status!=200||connection.getContentLengthLong()>maxBytes)throw new IOException("Unavailable audio or image");
+                return new FilterInputStream(connection.getInputStream()){
+                    @Override public void close()throws IOException{
+                        try{super.close();}finally{connection.disconnect();}
+                    }
+                };
+            }catch(IOException|RuntimeException e){
+                connection.disconnect();throw e;
+            }
+        }
+        throw new IOException("Too many redirects");
+    }
+    private static boolean trusted(URI u){
         String host=u.getHost();
-        if(!"https".equalsIgnoreCase(u.getScheme()) || host==null || u.getPort()!=-1 || u.getUserInfo()!=null ||
-           !(host.endsWith(".music.126.net")||host.endsWith(".music.163.com")))throw new IOException("Invalid host");
-        HttpURLConnection c=(HttpURLConnection)u.toURL().openConnection();
-        c.setInstanceFollowRedirects(false);c.setConnectTimeout(7000);c.setReadTimeout(12000);
-        c.setRequestProperty("User-Agent","EchoMusic/2.0");
-        if(c.getResponseCode()!=200||c.getContentLengthLong()>maxBytes){c.disconnect();throw new IOException("Unavailable");}
-        return c.getInputStream();
+        return "https".equalsIgnoreCase(u.getScheme())&&host!=null&&(u.getPort()==-1||u.getPort()==443)&&u.getUserInfo()==null&&
+            (host.endsWith(".music.126.net")||host.endsWith(".music.163.com"));
     }
     void play(String url,String format){
         stop();int token=epoch;
@@ -80,7 +100,7 @@ final class Audio {
                 Ahead ahead=new Ahead(maximum);
                 Compat.background(()->ahead.feed(in,()->epoch==token));
                 if(mp3)decode(ahead,token,null);
-                else decodeExternal(ahead,token,null);
+                else decodeExternal(ahead,token,null,format.equals("m4a")||format.equals("mp4"));
             }catch(Exception e){
                 if(epoch==token)error=e instanceof LineUnavailableException?"音频设备不可用，请检查默认输出":"音频连接中断，请点重新同步";
             }finally{if(epoch==token){playing=false;source=null;}}
@@ -88,11 +108,16 @@ final class Audio {
     }
     interface Monitor {void write(double position,int count)throws Exception;}
     void decodeExternal(InputStream compressed,int token,Monitor monitor)throws Exception{
+        decodeExternal(compressed,token,monitor,false);
+    }
+    void decodeExternal(InputStream compressed,int token,Monitor monitor,boolean seekable)throws Exception{
         if(FFMPEG==null)throw new IOException("FFmpeg is unavailable");
         // Network I/O stays in open(), so the decoder sees only the authorized media bytes.
-        Process process=new ProcessBuilder(FFMPEG,"-hide_banner","-loglevel","error",
-            "-protocol_whitelist","pipe","-i","pipe:0","-vn","-sn","-dn",
-            "-ac","2","-c:a","pcm_s24le","-f","wav","pipe:1").start();
+        List<String> args=new ArrayList<>(Arrays.asList(FFMPEG,"-hide_banner","-loglevel","error","-protocol_whitelist",
+            seekable?"pipe,cache":"pipe"));
+        if(seekable)Collections.addAll(args,"-read_ahead_limit","-1");
+        Collections.addAll(args,"-i",seekable?"cache:pipe:0":"pipe:0","-vn","-sn","-dn","-ac","2","-c:a","pcm_s24le","-f","wav","pipe:1");
+        Process process=new ProcessBuilder(args).start();
         if(epoch!=token){process.destroyForcibly();return;}
         decoderProcess=process;
         Compat.background(()->{
@@ -106,12 +131,31 @@ final class Audio {
             }catch(IOException ignored){}
         });
         SourceDataLine output=null;
-        try(AudioInputStream pcm=AudioSystem.getAudioInputStream(new BufferedInputStream(process.getInputStream()))){
-            AudioFormat format=pcm.getFormat();
+        try(AudioInputStream decoded=AudioSystem.getAudioInputStream(new BufferedInputStream(process.getInputStream()))){
+            AudioFormat format=decoded.getFormat();
+            AudioInputStream pcm=decoded;
+            boolean started=false;
+            if(monitor==null){
+                output=openLine(format);
+                if(output==null){
+                    format=new AudioFormat(format.getSampleRate(),16,2,true,false);
+                    pcm=AudioSystem.getAudioInputStream(format,pcm);
+                    output=openLine(format);
+                    if(output==null){
+                        format=new AudioFormat(48000,16,2,true,false);
+                        pcm=AudioSystem.getAudioInputStream(format,pcm);
+                        output=openLine(format);
+                    }
+                }
+                if(output==null)throw new LineUnavailableException("Unsupported output formats");
+                if(epoch!=token)return;
+                line=output;
+            }
+            int sampleBytes=format.getSampleSizeInBits()/8;
             int frameSize=format.getFrameSize();
             int rate=(int)format.getSampleRate();
-            if(frameSize!=6||rate<=0)throw new IOException("Unsupported PCM frame format");
-            byte[] buf=new byte[Math.max(6,rate/50*frameSize)];
+            if((sampleBytes!=2&&sampleBytes!=3)||frameSize!=2*sampleBytes||rate<=0)throw new IOException("Unsupported PCM frame format");
+            byte[] buf=new byte[Math.max(frameSize,rate/50*frameSize)];
             double cursor=0;
             boolean held=false;
             while(epoch==token){
@@ -119,24 +163,24 @@ final class Audio {
                     if(!held&&output!=null)output.stop();
                     held=true;playing=false;Thread.sleep(18);continue;
                 }
-                if(held){if(output!=null)output.start();held=false;}
+                if(held){if(output!=null&&started)output.start();held=false;}
                 long at=target();
                 if(cursor-at>150){Thread.sleep(15);continue;}
                 int n=pcm.read(buf);
                 if(n<0)break;
                 double duration=1000d*n/frameSize/rate;
                 if(cursor+duration>=at-250){
-                    if(output==null&&monitor==null){
-                        output=AudioSystem.getSourceDataLine(format);
-                        output.open(format,rate/10*frameSize);
+                    if(output!=null&&!started){
                         if(epoch!=token)return;
-                        line=output;output.start();
+                        output.start();started=true;
                     }
                     float gain=volume;
-                    for(int i=0;i<n;i+=3){
-                        int sample=(buf[i]&255)|((buf[i+1]&255)<<8)|(buf[i+2]<<16);
+                    for(int i=0;i<n;i+=sampleBytes){
+                        int sample=sampleBytes==3?(buf[i]&255)|((buf[i+1]&255)<<8)|(buf[i+2]<<16):
+                            (buf[i]&255)|(buf[i+1]<<8);
                         int scaled=(int)(sample*gain);
-                        buf[i]=(byte)scaled;buf[i+1]=(byte)(scaled>>8);buf[i+2]=(byte)(scaled>>16);
+                        buf[i]=(byte)scaled;buf[i+1]=(byte)(scaled>>8);
+                        if(sampleBytes==3)buf[i+2]=(byte)(scaled>>16);
                     }
                     playing=true;
                     if(monitor!=null)monitor.write(cursor,n);else output.write(buf,0,n);
@@ -149,6 +193,17 @@ final class Audio {
             process.destroyForcibly();
             if(output!=null)output.close();
             if(epoch==token){decoderProcess=null;line=null;playing=false;}
+        }
+    }
+    private static SourceDataLine openLine(AudioFormat format){
+        SourceDataLine output=null;
+        try{
+            output=AudioSystem.getSourceDataLine(format);
+            output.open(format,(int)(format.getSampleRate()/10)*format.getFrameSize());
+            return output;
+        }catch(LineUnavailableException|IllegalArgumentException unavailable){
+            if(output!=null)output.close();
+            return null;
         }
     }
     // Monitor is only used in the headless decoder test, in place of an audio device.

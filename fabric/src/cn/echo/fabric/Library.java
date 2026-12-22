@@ -27,18 +27,19 @@ final class Library {
             loaded=true;
         }
     }
-    final Page<Playlist> mine=new Page<>(), search=new Page<>();
+    final Page<Playlist> mine=new Page<>(), search=new Page<>(), recommended=new Page<>();
     final Page<PlayerModel.Song> tracks=new Page<>();
     Playlist selected;
     String from="search",keywords="";
     boolean available,searchPlaylists;
     void clear(){
-        mine.reset();search.reset();tracks.reset();selected=null;keywords="";
+        mine.reset();search.reset();tracks.reset();recommended.reset();selected=null;keywords="";
     }
     boolean response(String op,int seq,JsonObject reply){
         switch(op){
             case "library": finish(mine,seq,reply,"playlists",Playlist[].class);return true;
             case "playlistSearch": finish(search,seq,reply,"playlists",Playlist[].class);return true;
+            case "recommend": finish(recommended,seq,reply,"playlists",Playlist[].class);return true;
             case "playlistTracks": finish(tracks,seq,reply,"songs",PlayerModel.Song[].class);return true;
             default:return false;
         }

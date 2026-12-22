@@ -2,12 +2,24 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const {Radio,lrc,cdn}=require('../bridge/music.cjs');
 const {service}=require('../bridge/server.cjs');
-const {describe}=require('../bridge/membership.cjs');
+const {describe,membership}=require('../bridge/membership.cjs');
 test('Member badge is derived from the user profile and active package, with an unknown state',()=>{
   assert.equal(describe({nickname:'测试',vipType:11},null).tier,'VIP');
   assert.equal(describe({}, {superVipPackage:{expireTime:200}},100).tier,'SVIP');
   assert.equal(describe({vipType:0},{associator:{expireTime:200}},400).tier,'普通用户');
   assert.equal(describe(null,null).tier,'会员状态待确认');
+ assert.equal(describe({vipType:11},{redplus:{rights:true}}).tier,'SVIP');
+ assert.equal(describe({vipType:11},{redplus:{expireTime:500,rights:true}},600).tier,'VIP');
+});
+test('Membership uses the signed-in account identifier when the first reply omits SVIP rights',async()=>{
+ const s={cookie:'test-session',epoch:3};
+ const result=await membership({
+    user_account:async()=>({body:{profile:{userId:321,nickname:'测试',vipType:11}}}),
+    vip_info_v2:async({uid})=>({body:{data:uid==='321'?{redplus:{rights:true}}:{associator:{rights:true}}}}),
+    vip_info:async()=>({body:{data:{associator:{rights:true}}}})
+ },s);
+ assert.equal(result.tier,'SVIP');
+ assert.equal(result.nick,'测试');
 });
 const cfg={maxQueue:21,cooldown:1,perPlayer:1,maxMinutes:10,url:'http://127.0.0.1:17863'};
 const api={
@@ -31,6 +43,27 @@ test('Fabric listeners share a clock, with independent playback responses and no
  assert.equal((await request('bob','state')).paused,false);
  await app.game({op:'quit',user:'bob'});
  await assert.rejects(request('bob','state'),/进入游戏/);
+});
+test('Recommended playlists can be opened and comments come from the current public track',async t=>{
+ const app=service({...api,
+   personalized:async()=>({body:{result:[{id:52,name:'推荐',trackCount:12}]}}),
+   playlist_track_all:async({id,cookie})=>{
+     assert.equal(id,'52');assert.equal(cookie,undefined);
+     return {body:{songs:[{id:81,name:'标题',dt:20000}]}};
+   },
+   comment_music:async({id,offset,cookie})=>{
+     assert.equal(id,'81');assert.equal(offset,0);assert.equal(cookie,undefined);
+     return {body:{code:200,total:1,hotComments:[{content:'测试评论',user:{nickname:'评论者'},likedCount:3}]}};
+   }
+ },cfg,()=>{});
+ t.after(()=>app.close());
+ const user='a';
+ const req=(op,payload={})=>app.game({user,op:'native',payload:{op,...payload}});
+ await app.game({op:'join',user,name:'听众'});
+ assert.equal((await req('recommend')).playlists[0].id,'52');
+ assert.equal((await req('playlistTracks',{id:'52'})).songs[0].id,'81');
+ const reply=await req('comments',{id:'81',sort:'hot'});
+ assert.equal(reply.comments[0].text,'测试评论');assert.equal(reply.comments[0].likes,3);
 });
 test('Personal playback leaves the shared queue and clock alone and returns actual bitrate',async t=>{
  const calls=[];

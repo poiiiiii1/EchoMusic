@@ -9,7 +9,7 @@ import org.bukkit.plugin.messaging.PluginMessageListener;
 final class ClientChannel implements PluginMessageListener {
     private static final String CHANNEL="echo:music";
     private static final Set<String> OPS=new HashSet<>(Arrays.asList("hello","state","stream","solo","qr","check","member","logout","cancel","add","remove","search","skip","pause",
-        "playlistSearch","library","playlistTracks","suggest"));
+        "playlistSearch","library","playlistTracks","suggest","comments","recommend","cover"));
     private final Map<UUID,Counter> players=new HashMap<>();
     private final EchoMusic plugin;
     private static final class Counter { long second;int count;boolean connected; }
@@ -62,6 +62,7 @@ final class ClientChannel implements PluginMessageListener {
             if(op.equals("search")||op.equals("playlistSearch")||op.equals("suggest"))d.addProperty("q",raw.get("q").getAsString());
             if((op.equals("stream")||op.equals("solo"))&&raw.has("level"))d.addProperty("level",raw.get("level").getAsString());
             if(raw.has("offset"))d.addProperty("offset",raw.get("offset").getAsInt());
+            if(op.equals("comments")&&raw.has("sort"))d.addProperty("sort",raw.get("sort").getAsString());
             if(raw.has("id"))d.addProperty("id",raw.get("id").getAsString());
             int seq=raw.get("seq").getAsInt();
             plugin.bridge.nativeCall(p,d,r->{

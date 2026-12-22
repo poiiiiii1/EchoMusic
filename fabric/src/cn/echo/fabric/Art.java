@@ -19,6 +19,7 @@ final class Art {
     private int ink,muted,accent,surface,field,tint;
     private int mouseX,mouseY;
     private final List<Hit> hits=new ArrayList<>();
+    private final List<Rectangle> hoverAreas=new ArrayList<>();
     final List<Segment> segments=new ArrayList<>();
     private static final class Hit {
         final Rectangle box; final Runnable onClick;
@@ -86,20 +87,26 @@ final class Art {
     private void strong(String s,int x,int y,int width,int size,int color){text(s,x,y,width,size,color,true,false);}
     private void center(String s,int x,int y,int width,int size,int color){text(s,x,y,width,size,color,true,true);}
     private boolean over(int x,int y,int w,int h){return mouseX>=x&&mouseX<x+w&&mouseY>=y&&mouseY<y+h;}
-    private void hit(int x,int y,int w,int h,Runnable action){hits.add(new Hit(new Rectangle(x,y,w,h),action));}
-    int hoverAt(int x,int y){
+    private void hit(int x,int y,int w,int h,Runnable action){
+        Rectangle area=new Rectangle(x,y,w,h);hits.add(new Hit(area,action));hoverAreas.add(area);
+    }
+    Rectangle hoverAt(int x,int y){
+        for(int i=hoverAreas.size()-1;i>=0;i--)if(hoverAreas.get(i).contains(x,y))return hoverAreas.get(i);
+        return null;
+    }
+    private int clickTarget(int x,int y){
         for(int i=0;i<hits.size();i++)if(hits.get(i).box.contains(x,y))return i;
         return -1;
     }
     boolean click(int x,int y){
-        int i=hoverAt(x,y);
+        int i=clickTarget(x,y);
         if(i<0)return false;
         hits.get(i).onClick.run();m.dirty++;
         return true;
     }
     private void button(int x,int y,int w,int h,String title,boolean primary,Runnable action){
-        if(primary)fill(x,y,w,h,12,over(x,y,w,h)?color(accent).darker().getRGB():accent);
-        else round(x,y,w,h,12,alpha(over(x,y,w,h)?field:surface,over(x,y,w,h)?242:151));
+        if(primary)fill(x,y,w,h,12,accent);
+        else round(x,y,w,h,12,alpha(surface,151));
         center(title,x+5,y+(h+9)/2,w-10,14,primary?WHITE:ink);
         hit(x,y,w,h,action);
     }
@@ -109,7 +116,6 @@ final class Art {
         for(int i=0;i<options.length;i++){
             final int option=i;
             int left=x+4+i*inner/options.length, width=(i+1)*inner/options.length-i*inner/options.length;
-            if(over(left,y+3,width,h-6)&&i!=active)round(left,y+3,width,h-6,8,alpha(surface,167));
             center(options[i],left+3,y+(h+9)/2,width-6,14,i==active?tint:muted);
             hit(left,y+3,width,h-6,()->change.accept(option));
             if(i==active){
@@ -119,7 +125,7 @@ final class Art {
         }
     }
     void menu(BufferedImage image,int x,int y){
-        palette();mouseX=x;mouseY=y;hits.clear();segments.clear();start(image,W,H);
+        palette();mouseX=x;mouseY=y;hits.clear();hoverAreas.clear();segments.clear();start(image,W,H);
         int[] c=m.prefs.colors();
         Shape clip=g.getClip();
         g.clip(new RoundRectangle2D.Float(0,0,W,H,44,44));
@@ -142,6 +148,7 @@ final class Art {
             case "settings": settings();break;
             case "playback": playback();break;
             case "lyrics": lyricsPage();break;
+            case "comments": commentsPage();break;
             case "queue": songPage(m.queue,false,false);break;
             case "history": songPage(m.history,false,true);break;
             case "library": library();break;
@@ -166,6 +173,7 @@ final class Art {
             case "settings":return "外观与歌词";
             case "playback":return "播放设置";
             case "lyrics":return "歌词";
+            case "comments":return "网易云评论";
             case "login":return "网易云音乐账号";
             default:return "正在播放";
         }
@@ -191,8 +199,8 @@ final class Art {
     }
     private void nav(String key,String title,int y){
         boolean active=key.equals(m.screen)||(key.equals(m.library.from)&&m.screen.equals("playlist"));
-        if(active||over(29,y,158,36)){
-            round(29,y,158,36,9,alpha(field,active?230:172));
+        if(active){
+            round(29,y,158,36,9,alpha(field,230));
             if(active)fill(30,y+8,3,20,2,tint);
         }
         icon(key,41,y+10,active?tint:muted);
@@ -259,20 +267,42 @@ final class Art {
         g.setClip(clip);
     }
     private void home(){
-        glass(219,71,767,235,18,surface,m.prefs.dark()?136:160);
-        cover(243,96,184,15);
+        glass(219,71,767,211,18,surface,m.prefs.dark()?136:160);
+        cover(243,94,164,15);
         boolean playing=m.track!=null;
         String subtitle=m.solo?"耳机模式":"全服同步";
         fill(453,100,84,26,8,field);center(subtitle,455,118,80,13,tint);
-        strong(playing?m.track.name():"挑一首歌开始",453,171,501,35,ink);
-        label(playing?m.track.artist():"支持歌曲、公开歌单和自己的网易云歌单",454,206,504,17,muted);
-        label(playing?credit():"",454,238,500,15,tint);
-        button(454,251,132,33,"搜索音乐",true,()->m.page("search"));
-        button(599,251,122,33,"我的歌单",false,()->m.page("library"));
-        glass(219,320,767,194,18,surface,m.prefs.dark()?112:138);
-        strong("歌词",243,350,250,17,ink);
-        button(864,332,99,29,"查看全部",false,()->m.page("lyrics"));
-        lyricBlock(247,371,709,127,1);
+        strong(playing?m.track.name():"挑一首歌开始",430,161,532,32,ink);
+        label(playing?m.track.artist():"支持歌曲、公开歌单和自己的网易云歌单",432,191,526,16,muted);
+        label(playing?credit():"",432,215,517,14,tint);
+        button(432,231,114,31,"搜索音乐",true,()->m.page("search"));
+        button(557,231,110,31,"我的歌单",false,()->m.page("library"));
+        if(playing)button(678,231,110,31,"歌曲评论",false,()->m.page("comments"));
+        glass(219,293,767,89,16,surface,m.prefs.dark()?115:142);
+        strong("歌词",241,321,100,16,ink);
+        button(853,305,110,29,"查看全部",false,()->m.page("lyrics"));
+        lyricBlock(245,327,707,46,0);
+        recommendPanel();
+    }
+    private void recommendPanel(){
+        glass(219,395,767,118,16,surface,m.prefs.dark()?115:147);
+        strong("推荐歌单",241,422,190,16,ink);
+        Library.Page<Library.Playlist> page=m.library.recommended;
+        if(page.rows.isEmpty()){
+            String status=page.request!=0?"正在加载推荐歌单…":page.error.isEmpty()?"暂时没有推荐歌单":page.error;
+            label(status,242,472,610,14,muted);
+            if(!page.error.isEmpty())button(855,404,106,27,"重试",false,m::recommend);
+            return;
+        }
+        for(int i=0;i<Math.min(3,page.rows.size());i++){
+            Library.Playlist list=page.rows.get(i);
+            int x=240+i*245;
+            round(x,437,235,59,10,alpha(surface,182));
+            fill(x+11,448,34,34,9,field);icon("library",x+20,457,tint);
+            strong(list.name,x+56,461,166,14,ink);
+            label(list.count>0?list.count+" 首歌曲":"打开歌单",x+56,479,164,12,muted);
+            hit(x,437,235,59,()->m.openPlaylist(list));
+        }
     }
     private String credit(){
         return m.solo?"私人播放":m.track.by()!=null&&!m.track.by().isEmpty()?"点歌人  "+m.track.by():"全服队列";
@@ -283,10 +313,11 @@ final class Art {
         String title=m.track==null?"回声播放器":m.track.name();
         strong(title,92,558,209,17,ink);
         label(m.track==null?m.hint():m.track.artist()+"  ·  "+credit(),92,580,209,12,muted);
+        if(m.track!=null)hit(29,534,275,56,()->m.page("lyrics"));
         button(325,537,85,33,m.solo?"最近播放":m.muted?"恢复收听":"本机静音",false,
             m.solo?()->m.page("history"):m::toggleSound);
         boolean paused=m.track==null||m.audio.paused||m.muted||!m.audio.playing;
-        fill(480,531,43,43,21,over(480,531,43,43)?color(accent).darker().getRGB():accent);
+        fill(480,531,43,43,21,accent);
         g.setColor(Color.WHITE);
         if(paused)g.fillPolygon(new int[]{495,495,511},new int[]{543,562,552},3);
         else{fill(494,544,5,16,2,WHITE);fill(504,544,5,16,2,WHITE);}
@@ -404,17 +435,70 @@ final class Art {
         return m.scroll;
     }
     private void row(int y){
-        if(over(221,y,755,44))round(221,y,755,44,9,alpha(surface,174));
-        else fill(224,y+43,749,1,0,field);
+        hoverAreas.add(new Rectangle(221,y,755,44));
+        fill(224,y+43,749,1,0,field);
     }
     private void empty(String caption,int y){
         center(caption,228,y,742,17,muted);
     }
     private void lyricsPage(){
-        switcher("lyrics",222,69,575,35,Settings.MIX,m.prefs.lyricMix,this::mix);
-        button(814,69,165,35,m.prefs.visible?"隐藏屏幕歌词":"显示屏幕歌词",false,()->m.lyrics(""));
+        switcher("lyrics",222,69,480,35,Settings.MIX,m.prefs.lyricMix,this::mix);
+        button(718,69,134,35,m.prefs.visible?"隐藏屏幕歌词":"显示屏幕歌词",false,()->m.lyrics(""));
+        if(m.track!=null)button(863,69,116,35,"歌曲评论",false,()->m.page("comments"));
         glass(220,118,766,396,17,surface,m.prefs.dark()?143:167);
         lyricBlock(243,144,718,341,3);
+    }
+    private void commentsPage(){
+        if(m.track==null){empty("播放一首歌曲后可查看评论",265);return;}
+        label(m.track.name()+"  ·  "+m.track.artist(),224,79,738,16,muted);
+        if(!m.discovery){empty("服务器需要更新才能查看评论",265);return;}
+        if(m.expandedComment!=null){
+            commentDetail(m.expandedComment);return;
+        }
+        switcher("commentSort",222,95,252,35,new String[]{"热门","最新"},m.hotComments?0:1,i->m.commentSort(i==0));
+        label(m.commentTotal+" 条评论",492,117,172,13,muted);
+        button(866,95,112,35,"返回歌词",false,()->m.page("lyrics"));
+        List<Comment> rows=m.comments.rows;
+        if(!m.comments.error.isEmpty()){
+            empty(m.comments.error,274);
+            button(546,299,122,34,"重新读取",false,()->m.readComments(m.comments.offset));
+        }else if(rows.isEmpty()){
+            empty(m.comments.request!=0?"正在读取评论…":"暂无评论",274);
+        }else{
+            int start=scroll(rows.size(),4);
+            for(int i=start;i<Math.min(start+4,rows.size());i++){
+                Comment c=rows.get(i);int y=142+(i-start)*79;
+                round(223,y,755,73,10,alpha(surface,150));
+                strong(c.author,238,y+22,548,15,ink);
+                label("赞 "+c.likes,841,y+22,117,13,tint);
+                wrap(c.text,238,y+42,711,14,muted,2);
+                hit(223,y,755,73,()->{m.expandedComment=c;m.dirty++;});
+            }
+        }
+        if(!m.hotComments&&m.comments.offset>0)
+            button(229,473,93,31,"上一页",false,()->m.readComments(m.comments.offset-10));
+        if(!m.hotComments&&m.comments.more)
+            button(876,473,93,31,"下一页",false,()->m.readComments(m.comments.offset+10));
+    }
+    private void commentDetail(Comment c){
+        button(224,99,108,35,"返回评论",false,()->{m.expandedComment=null;m.dirty++;});
+        glass(220,150,766,363,16,surface,m.prefs.dark()?139:173);
+        strong(c.author,241,183,552,18,ink);label("赞 "+c.likes,857,183,100,14,tint);
+        wrap(c.text,242,210,715,14,ink,17);
+    }
+    private void wrap(String s,int x,int baseline,int width,int size,int color,int count){
+        g.setFont(fonts.computeIfAbsent(size*2,key->new Font(FACE,Font.PLAIN,size)));
+        int at=0;
+        for(int line=0;line<count&&at<s.length();line++){
+            int end=at;
+            while(end<s.length()){
+                int next=s.offsetByCodePoints(end,1);
+                if(end>at&&g.getFontMetrics().stringWidth(s.substring(at,next))>width)break;
+                end=next;
+            }
+            String text=s.substring(at,end)+(line+1==count&&end<s.length()?"…":"");
+            label(text,x,baseline+line*(size+5),width,size,color);at=end;
+        }
     }
     private void lyricBlock(int x,int y,int w,int h,int neighbors){
         List<Lyric> rows=m.displayedLines();
@@ -450,7 +534,7 @@ final class Art {
         for(int i=0;i<Settings.THEMES.length;i++){
             final int option=i;
             int x=237+i*104;
-            round(x,110,97,47,10,alpha(over(x,110,97,47)?field:surface,220));
+            round(x,110,97,47,10,alpha(surface,220));
             fill(x+42,117,13,13,4,Settings.COLORS[i][2]);
             center(Settings.THEMES[i],x+2,147,93,12,i==p.theme?tint:ink);
             hit(x,110,97,47,()->{p.theme=option;m.saveSettings();});
@@ -509,7 +593,6 @@ final class Art {
             final int q=i;
             int y=252+i/4*48,x=243+i%4*181;
             boolean active=i==m.prefs.quality;
-            if(!active&&over(x,y,169,35))round(x,y,169,35,8,alpha(surface,213));
             center(Settings.QUALITY_LABELS[i],x+5,y+22,159,14,active?tint:ink);
             hit(x,y,169,35,()->m.quality(q));
             if(active)segments.add(new Segment("quality",x,y,169,35,accent|(m.prefs.dark()?0x53000000:0x35000000)));

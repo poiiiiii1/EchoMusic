@@ -28,6 +28,12 @@ public class ClientTest {
         var art=new Art(m);
         var im=new BufferedImage(1440,891,BufferedImage.TYPE_INT_ARGB);
         art.menu(im,0,0);ImageIO.write(im,"png",new File("build/fabric/menu.png"));
+        check(art.click(170,553)&&m.screen.equals("lyrics"),"selected song in playback bar opens lyrics");
+        m.page("search");m.results=List.of(m.track,m.track);
+        art.menu(im,0,0);
+        var first=art.hoverAt(340,232);var second=art.hoverAt(340,279);
+        check(first!=null&&second!=null&&!first.equals(second),"hover covers song rows without clicking the button");
+        m.page("home");art.menu(im,0,0);
         var hud=new BufferedImage(930,189,BufferedImage.TYPE_INT_ARGB);
         art.hud(hud);ImageIO.write(hud,"png",new File("build/fabric/lyrics.png"));
         check(art.click(57,480)&&m.screen.equals("login")&&m.qrSeq>0,"login button");
@@ -37,6 +43,17 @@ public class ClientTest {
         m.response(state);check(m.tier.equals("SVIP")&&m.logged,"member");
         state.addProperty("paused",false);state.addProperty("seq",4);m.response(state);
         check(!m.audio.paused,"resume status");
+        var packets=new ArrayList<JsonObject>();
+        var fallback=new PlayerModel(packets::add,Runnable::run);
+        fallback.connected=true;fallback.prefs.quality=4;
+        state.addProperty("qualityLevels",1);fallback.response(state);
+        int attempt=fallback.streamSeq;
+        String preferred=packets.get(packets.size()-1).get("level").getAsString();
+        check(preferred.equals(Audio.externalDecoder()?"hires":"exhigh"),"request preferred playable quality");
+        fallback.response(JsonParser.parseString("{\"op\":\"stream\",\"seq\":"+attempt+",\"error\":\"不可用\"}").getAsJsonObject());
+        fallback.qualityDue=PlayerModel.now()-1;fallback.tick();
+        String lowered=packets.get(packets.size()-1).get("level").getAsString();
+        check(lowered.equals(Audio.externalDecoder()?"lossless":"higher")&&fallback.prefs.quality==4,"fallback preserves quality preference");
         var sound=new Audio();
         var frames=new AtomicInteger();var last=new AtomicInteger();
         sound.sync(1500,false);
@@ -68,6 +85,13 @@ public class ClientTest {
             }
             check(samples.get()>50000,"24-bit FLAC decoding");
             System.out.println("PASS FFmpeg FLAC to 24-bit PCM");
+        }
+        if(Audio.externalDecoder()&&new File("build/fabric/tone.m4a").isFile()){
+            var external=new Audio();var samples=new AtomicInteger();external.sync(0,false);
+            try(InputStream in=new FileInputStream("build/fabric/tone.m4a")){
+                external.decodeExternal(in,0,(pos,count)->{samples.addAndGet(count);if(pos>500)external.stop();},true);
+            }
+            check(samples.get()>30000,"seekable MP4 audio from the container tail");
         }
         System.out.println("PASS native menu, login, member, timed lyrics, MP3 frames "+frames.get()+", 3 pauses/resumes, seek and stop");
     }

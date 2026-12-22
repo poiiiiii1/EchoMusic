@@ -10,6 +10,9 @@ final class PlayerScreen extends Screen {
     final Art art;
     final Surface surface,preview=new Surface("position"),help=new Surface("help");
     private final java.util.Map<String,Slide> sliders=new java.util.HashMap<>();
+    private final java.util.Map<java.awt.Rectangle,Double> hover=new java.util.LinkedHashMap<>();
+    private String previousPage="";
+    private long hoverFrame;
     private static final class Slide {
         double from,target;
         long start;
@@ -24,7 +27,7 @@ final class PlayerScreen extends Screen {
             return (int)Math.round(position(time));
         }
     }
-    int x,y,w,h,hover=-1,drag,grabX,grabY,helpY,helpH,frameStamp;
+    int x,y,w,h,drag,grabX,grabY,helpY,helpH,frameStamp;
     double originalX,originalY;
     long opened,closing;
     boolean positioning;
@@ -62,11 +65,7 @@ final class PlayerScreen extends Screen {
         x=(width-w)/2;y=(height-h)/2+(int)Math.round(slide*height);
         int ax=rx(mx),ay=ry(my);
         boolean settled=t>=1&&closing==0;
-        if(settled||opened==0){
-            int hit=art.hoverAt(ax,ay);
-            if(hit!=hover){hover=hit;m.dirty++;}
-            frameStamp=m.dirty;
-        }
+        if(settled||opened==0)frameStamp=m.dirty;
         int interval=0;
         if(settled){
             int idx=m.index();
@@ -83,11 +82,33 @@ final class PlayerScreen extends Screen {
             int top=sy(row),bottom=sy(row+segment.h);
             roundedThumb(ctx,left,top,right,bottom,segment.color);
         }
+        paintHover(ctx,settled?art.hoverAt(ax,ay):null,now);
         if(m.track!=null){
             int end=Art.PROGRESS_X+(int)(Art.PROGRESS_W*m.position()/Math.max(1,m.track.ms()));
             ctx.fill(sx(Art.PROGRESS_X),sy(Art.PROGRESS_Y),sx(end),sy(Art.PROGRESS_Y+3),m.prefs.colors()[2]|0xff000000);
         }
         if(opened==0)opened=PlayerModel.now();
+    }
+    private void paintHover(DrawContext ctx,java.awt.Rectangle target,long now){
+        if(!m.screen.equals(previousPage)){
+            previousPage=m.screen;hover.clear();
+        }
+        long elapsed=hoverFrame==0?16:Math.min(44,Math.max(0,now-hoverFrame));
+        hoverFrame=now;
+        if(target!=null)hover.putIfAbsent(target,0d);
+        double weight=m.prefs.motion==0?1:1-Math.exp(-elapsed/46d);
+        java.util.Iterator<java.util.Map.Entry<java.awt.Rectangle,Double>> iterator=hover.entrySet().iterator();
+        while(iterator.hasNext()){
+            java.util.Map.Entry<java.awt.Rectangle,Double> entry=iterator.next();
+            java.awt.Rectangle area=entry.getKey();
+            double goal=area.equals(target)?1:0;
+            double alpha=entry.getValue()+(goal-entry.getValue())*weight;
+            if(goal==0&&alpha<.015){iterator.remove();continue;}
+            entry.setValue(alpha);
+            int tint=m.prefs.dark()?m.prefs.colors()[9]:m.prefs.colors()[2];
+            int color=tint|((int)Math.round(alpha*(m.prefs.dark()?41:28))<<24);
+            roundedThumb(ctx,sx(area.x),sy(area.y),sx(area.x+area.width),sy(area.y+area.height),color);
+        }
     }
     private void roundedThumb(DrawContext ctx,int l,int t,int r,int b,int color){
         int radius=Math.min((b-t)/2,Math.max(1,(int)Math.round(w*8d/Art.W)));
@@ -145,7 +166,7 @@ final class PlayerScreen extends Screen {
     }
     @Override public boolean mouseScrolled(double a,double b,double dx,double dy){
         if(m.screen.equals("search")||m.screen.equals("queue")||m.screen.equals("playlist")||
-           m.screen.equals("library")||m.screen.equals("history")){m.scroll-=(int)Math.signum(dy);m.dirty++;}
+           m.screen.equals("library")||m.screen.equals("history")||m.screen.equals("comments")){m.scroll-=(int)Math.signum(dy);m.dirty++;}
         return true;
     }
     private void input(String value){

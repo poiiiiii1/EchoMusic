@@ -2,7 +2,7 @@
 const {call,clean,fail,song}=require('./music.cjs');
 
 const pageSize=20;
-const playlistOps=new Set(['playlistSearch','library','playlistTracks']);
+const playlistOps=new Set(['playlistSearch','library','playlistTracks','recommend']);
 const validId=value=>/^[1-9]\d{0,14}$/.test(String(value??''));
 
 function summary(row) {
@@ -10,7 +10,7 @@ function summary(row) {
   return {
     id:String(row.id),
     name:clean(row.name,80)||'歌单',
-    owner:clean(row.creator?.nickname,42),
+    owner:clean(row.creator?.nickname??row.copywriter,42),
     count:Math.min(100000,Math.max(0,Number(row.trackCount)||0)),
     private:Number(row.privacy)===10
   };
@@ -20,6 +20,7 @@ function playlists(api,radio) {
   function clear(session) {
     delete session.libraryUser;
     delete session.playlistAccess;
+    delete session.recommendations;
   }
 
   async function request(session,player,{op,q,id,offset=0}) {
@@ -44,7 +45,14 @@ function playlists(api,radio) {
     }
 
     let rows,more;
-    if(op==='library'){
+    if(op==='recommend'){
+      const previous=session.recommendations;
+      if(previous&&previous.expires>Date.now())return previous.response;
+      radio.limit(player,op,1500);
+      const {body}=await call(api,'personalized',{limit:6});
+      ensureSession();
+      rows=body.result;
+    }else if(op==='library'){
       if(!session.cookie)fail('扫码登录后即可读取你的歌单');
       radio.limit(player,op,600);
       if(!session.libraryUser){
@@ -75,7 +83,9 @@ function playlists(api,radio) {
       access.set(list.id,{list,mine});
       if(access.size>200)access.delete(access.keys().next().value);
     }
-    return {offset,more,playlists:result};
+    const response={offset,more:Boolean(more),playlists:result};
+    if(op==='recommend')session.recommendations={response,expires:Date.now()+5*60000};
+    return response;
   }
 
   return {clear,handles:op=>playlistOps.has(op),request};

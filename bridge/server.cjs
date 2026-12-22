@@ -32,14 +32,14 @@ function service(api,cfg,send) {
   }
   function state(s,rev) {
     const {rev:r,position,paused,serial}=radio.snapshot();
-    const status={logged:!!s.cookie,member:s.member||null,admin:radio.player(s.id).admin,me:s.id,position,paused,serial,rev:r,playback:1,library:1,qualityLevels:1};
+    const status={logged:!!s.cookie,member:s.member||null,admin:radio.player(s.id).admin,me:s.id,position,paused,serial,rev:r,playback:1,library:1,qualityLevels:1,discover:1};
     return rev===r?status:{...radio.snapshot(),...status};
   }
   async function source(s,track,br,level,stillCurrent) {
     const epoch=s.epoch;
     const auth=s.cookie?{cookie:s.cookie}:{};
     const {body}=level&&!mp3Rates.has(level)?
-      await call(api,'song_url_v1',{id:track.id,level,...auth}):
+      await call(api,'song_url_v1',{id:track.id,level,...(level==='sky'?{immerseType:'ste2'}:{}),...auth}):
       await call(api,'song_url',{id:track.id,br:mp3Rates.get(level)||br,...auth});
     const item=body.data?.find(x=>String(x.id)===track.id);
     if(epoch!==s.epoch || !stillCurrent()) fail('播放状态已更新');
@@ -47,7 +47,8 @@ function service(api,cfg,send) {
        (item.time>0 && item.time<track.ms-10000)) {
       fail(s.cookie?'当前账号没有完整播放权限，或歌曲暂不可用':'该曲需会员、购买或暂不可用，请扫码后重试');
     }
-    const format=String(item.type||item.encodeType||'mp3').toLowerCase();
+    const mime=String(item.type||item.encodeType||'').toLowerCase().replace(/^audio\//,'');
+    const format=({mpeg:'mp3','x-flac':'flac','x-wav':'wav','x-m4a':'m4a','mp4a-latm':'aac','e-ac-3':'eac3'}[mime]||mime||'mp3');
     if(!formats.has(format)||(!level&&format!=='mp3')) fail('该音源的格式暂不支持，请选择其他音质');
     const actual=String(item.level||(format==='mp3'&&item.br>=320000?'exhigh':format==='mp3'&&item.br>=192000?'higher':format==='mp3'&&item.br>0?'standard':''));
     return {url:cdn(item.url),br:Number(item.br)||0,requested:br,requestedLevel:level,format,
@@ -147,6 +148,21 @@ function service(api,cfg,send) {
     const hints=Array.isArray(rows)?rows.map(item=>clean(item.keyword,38)).filter(Boolean):[];
     return {keywords:[...new Set(hints)].slice(0,6)};
   }
+  async function comments(p,id,offset=0,sort) {
+    if(!/^[1-9]\d{0,14}$/.test(String(id)))fail('无效的歌曲 ID');
+    if(!Number.isInteger(offset)||offset<0||offset>2000||offset%10!==0)fail('无效的评论页码');
+    radio.limit(p,'comments',600);
+    const {body}=await call(api,'comment_music',{id,offset,limit:10});
+    if(radio.players.get(p.id)!==p)fail('连接已更新，请重试');
+    const hot=sort==='hot';
+    const rows=hot?body.hotComments:body.comments;
+    if(!Array.isArray(rows)&&body.code!==200)fail('暂时无法读取这首歌的评论');
+    return {offset,more:!hot&&body.more===true,total:Math.max(0,Number(body.total)||0),
+      comments:(Array.isArray(rows)?rows:[]).slice(0,10).map(c=>({
+        author:clean(c.user?.nickname,32)||'网易云用户',text:clean(c.content,850),
+        likes:Math.max(0,Number(c.likedCount)||0),time:Number(c.time)||0
+      })).filter(comment=>comment.text)};
+  }
   async function command(p,d) {
     switch(d.op) {
       case 'search':return {songs:await radio.search(p,d.q)};
@@ -167,6 +183,11 @@ function service(api,cfg,send) {
         const s=native.get(p.id);
         if(d.payload.op==='solo')return personal(s,p,d.payload.id,d.payload.br,d.payload.level);
         if(d.payload.op==='suggest')return suggest(p,d.payload.q);
+        if(d.payload.op==='comments')return comments(p,d.payload.id,d.payload.offset,d.payload.sort);
+        if(d.payload.op==='cover'){
+          radio.limit(p,'cover',900);
+          return radio.artwork(d.payload.id);
+        }
         if(browse.handles(d.payload.op))return browse.request(s,p,d.payload);
         return client(s,p,d.payload);
       }

@@ -19,7 +19,7 @@ function song(s) {
   return {
     id:String(s.id), name:clean(s.name,80),
     artist:clean((s.ar || s.artists || []).map(a=>a.name).join(' / '),100) || '未知歌手',
-    cover:cdn(s.al?.picUrl || s.album?.picUrl), ms:Number(s.dt || s.duration),
+    cover:cdn(s.al?.picUrl || s.album?.picUrl || s.coverUrl || s.picUrl), ms:Number(s.dt || s.duration),
     fee:Number(s.fee) || 0
   };
 }
@@ -38,11 +38,11 @@ function lrc(raw) {
   }
   return lines.sort((a,b)=>a.at-b.at).filter((s,i,a)=>!i||a[i-1].at!==s.at);
 }
-async function call(api,method,opts) {
+async function call(api,method,opts,timeout=10500) {
   let timer;
   try {
     const res=await Promise.race([api[method](opts),new Promise((_,reject)=>{
-      timer=setTimeout(()=>reject(new UserError('网易云响应超时，请稍后再试')),10500);
+      timer=setTimeout(()=>reject(new UserError('网易云响应超时，请稍后再试')),timeout);
     })]);
     if(!res || !res.body) fail('网易云没有返回数据');
     return res;
@@ -101,6 +101,15 @@ class Radio {
     }
     if(s.ms>this.cfg.maxMinutes*60000) fail('歌曲超过 '+this.cfg.maxMinutes+' 分钟');
     return s;
+  }
+  async artwork(id) {
+    const track=this.songs.get(id);
+    if(!track)fail('这首歌曲已不在列表中');
+    const {body}=await call(this.api,'song_detail',{ids:id},6000);
+    const row=(body.songs||[]).find(item=>String(item.id)===id);
+    const cover=row?song(row).cover:'';
+    if(cover)this.cache({...track,cover});
+    return {id,cover};
   }
   async add(p,id) {
     this.limit(p,'request',this.cfg.cooldown*1000);
