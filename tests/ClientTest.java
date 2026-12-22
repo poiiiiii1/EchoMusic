@@ -1,0 +1,57 @@
+package cn.echo.fabric;
+
+import com.google.gson.*;
+import java.awt.image.BufferedImage;
+import javax.imageio.ImageIO;
+import java.io.*;
+import java.util.*;
+import java.util.concurrent.atomic.AtomicInteger;
+
+public class ClientTest {
+    static void check(boolean ok,String msg){if(!ok)throw new AssertionError(msg);}
+    public static void main(String[] args)throws Exception{
+        var m=new PlayerModel(msg->{},Runnable::run);m.connected=true;m.me="test";
+        var state=JsonParser.parseString("""
+        {"op":"state","seq":1,"serial":11,"rev":7,"logged":false,"admin":false,"me":"test","paused":true,"position":33800,
+          "track":{"id":"11","name":"晚风与星光","artist":"Echo Music","cover":"","owner":"test","by":"EchoTester","ms":219000,"fee":0},
+          "queue":[],"lines":[{"at":0,"text":"落日靠在山的那边"},{"at":17500,"text":"在晚风吹来的时候"},{"at":28500,"text":"我收集了一整片星空"},{"at":39000,"text":"沿着月光走到你身旁"},{"at":47000,"text":"等下一次天亮"}]}
+        """).getAsJsonObject();
+        m.response(state);
+        check(m.index()==2&&m.audio.paused,"timeline");
+        var art=new Art(m);
+        var im=new BufferedImage(1440,891,BufferedImage.TYPE_INT_ARGB);
+        art.menu(im,0,0);ImageIO.write(im,"png",new File("build/fabric/menu.png"));
+        var hud=new BufferedImage(930,189,BufferedImage.TYPE_INT_ARGB);
+        art.hud(hud);ImageIO.write(hud,"png",new File("build/fabric/lyrics.png"));
+        check(art.click(758,42)&&m.screen.equals("login")&&m.qrSeq>0,"login button");
+        m.response(JsonParser.parseString("{\"op\":\"check\",\"seq\":0,\"code\":803}").getAsJsonObject());
+        state.addProperty("logged",true);state.addProperty("seq",3);
+        state.add("member",JsonParser.parseString("{\"nick\":\"测试\",\"tier\":\"SVIP\"}"));
+        m.response(state);check(m.tier.equals("SVIP")&&m.logged,"member");
+        state.addProperty("paused",false);state.addProperty("seq",4);m.response(state);
+        check(!m.audio.paused,"resume status");
+        var sound=new Audio();
+        var frames=new AtomicInteger();var last=new AtomicInteger();
+        sound.sync(1500,false);
+        Thread test=new Thread(()->{
+            try(InputStream in=new FileInputStream("build/fabric/tone.mp3")){
+                sound.decode(in,0,(ms,n)->{frames.incrementAndGet();last.set((int)ms);Thread.sleep(26);});
+            }catch(Exception e){throw new RuntimeException(e);}
+        });
+        test.start();
+        Thread.sleep(650);
+        check(sound.playing&&last.get()>1600,"early join");
+        for(int i=0;i<3;i++){
+            sound.sync(sound.target(),true);
+            Thread.sleep(120);int mark=frames.get();Thread.sleep(130);
+            check(frames.get()==mark&&!sound.playing,"pause");
+            sound.sync(sound.target(),false);Thread.sleep(260);
+            check(frames.get()>mark+4&&sound.playing,"resume");
+        }
+        sound.sync(5750,false);
+        Thread.sleep(300);check(last.get()>5600,"late join");
+        sound.stop();test.join(2000);
+        check(!test.isAlive(),"stop");
+        System.out.println("PASS native menu, login, member, timed lyrics, MP3 frames "+frames.get()+", 3 pauses/resumes, seek and stop");
+    }
+}

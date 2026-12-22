@@ -1,0 +1,1 @@
+{"schemaVersion":1,"id":"echoqa","version":"1.0","name":"Local QA","environment":"client","entrypoints":{"client":["cn.echo.fabric.Probe"]},"depends":{"echomusic":"*"}}

@@ -1,0 +1,222 @@
+'use strict';
+const http=require('node:http');
+const fs=require('node:fs');
+const path=require('node:path');
+const {randomBytes}=require('node:crypto');
+const {createInterface}=require('node:readline');
+const {Radio,UserError,call,cdn,lrc,fail}=require('./music.cjs');
+const {membership}=require('./membership.cjs');
+const token=()=>randomBytes(32).toString('base64url');
+const message=e=>e instanceof UserError?e.message:'暂时无法完成操作，请稍后再试';
+const file=(name)=>fs.readFileSync(path.join(__dirname,'web',name));
+const qualities=new Set([128000,192000,320000]);
+function service(api,cfg,send) {
+  const origin=new URL(cfg.url).origin;
+  const radio=new Radio(api,cfg,state=>send({event:'state',state}));
+  const tickets=new Map(), sessions=new Map(), native=new Map();
+  const timer=setInterval(()=>{
+    radio.tick();
+    const now=Date.now();
+    for(const [key,t] of tickets) if(t.expires<now) tickets.delete(key);
+    for(const [key,s] of sessions) if(now-s.active>30*60000||now-s.created>12*3600000) sessions.delete(key);
+  },250);
+  function revoke(id) {
+    const s=native.get(id);
+    if(s){s.epoch++;s.qr=null;s.cookie=null;s.media=null;s.personal=null;native.delete(id)}
+    for(const map of [sessions,tickets]) for(const [key,s] of map) if(s.id===id) map.delete(key);
+  }
+  function state(s,rev) {
+    const {rev:r,position,paused,serial}=radio.snapshot();
+    const status={logged:!!s.cookie,member:s.member||null,admin:radio.player(s.id).admin,me:s.id,position,paused,serial,rev:r,playback:1};
+    return rev===r?status:{...radio.snapshot(),...status};
+  }
+  async function source(s,track,br,stillCurrent) {
+    const epoch=s.epoch;
+    const {body}=await call(api,'song_url',{id:track.id,br,...(s.cookie?{cookie:s.cookie}:{})});
+    const item=body.data?.find(x=>String(x.id)===track.id);
+    if(epoch!==s.epoch || !stillCurrent()) fail('播放状态已更新');
+    if(!item || item.code!==200 || !cdn(item.url) || item.freeTrialInfo ||
+       (item.time>0 && item.time<track.ms-10000)) {
+      fail(s.cookie?'当前账号没有完整播放权限，或歌曲暂不可用':'该曲需会员、购买或暂不可用，请扫码后重试');
+    }
+    if(item.type && String(item.type).toLowerCase()!=='mp3') fail('该音源格式暂不支持，请尝试其他音质');
+    return {url:cdn(item.url),br:Number(item.br)||0,requested:br,
+      expires:Date.now()+Math.min(600000,Math.max(10000,(Number(item.expi)||120)*800))};
+  }
+  function bitrate(quality) {
+    if(quality==null)return 320000;
+    if(!qualities.has(quality)) fail('无效的音质');
+    return quality;
+  }
+  async function stream(s,serial,quality) {
+    const track=radio.current;
+    if(!track || serial!==radio.serial) fail('歌曲已切换');
+    const br=bitrate(quality);
+    if(s.media?.serial===serial && s.media.requested===br && s.media.expires>Date.now()) return s.media;
+    radio.limit(radio.player(s.id),'stream',500);
+    const media=await source(s,track,br,()=>serial===radio.serial);
+    return s.media={...media,serial};
+  }
+  async function personal(s,p,id,quality) {
+    const br=bitrate(quality);
+    const old=s.personal;
+    if(old?.track.id===id && old.requested===br && old.expires>Date.now())return old;
+    radio.limit(p,'personal',700);
+    const epoch=s.epoch;
+    const track=await radio.resolve(id);
+    if(epoch!==s.epoch || radio.player(p.id)!==p)fail('播放状态已更新');
+    const same=old?.track.id===id;
+    const lyrics=same?Promise.resolve(old.lines):
+      call(api,'lyric',{id}).then(({body})=>lrc(body.lrc?.lyric)).catch(()=>[]);
+    const [media,lines]=await Promise.all([source(s,track,br,()=>true),lyrics]);
+    if(epoch!==s.epoch || radio.player(p.id)!==p)fail('播放状态已更新');
+    return s.personal={...media,track,lines};
+  }
+  async function auth(s,p,op) {
+    if(op==='logout') {
+      s.epoch++;s.cookie=null;s.qr=null;s.media=null;s.personal=null;s.member=null;
+      p.limits.delete('stream');p.limits.delete('personal');
+      return {logged:false};
+    }
+    if(op==='qr') {
+      radio.limit(p,'qr',5000);
+      const epoch=++s.epoch;
+      s.qr=null;
+      const key=(await call(api,'login_qr_key',{timestamp:Date.now()})).body.data?.unikey;
+      if(!key) fail('二维码暂不可用');
+      const {body}=await call(api,'login_qr_create',{key,qrimg:true});
+      const img=body.data?.qrimg;
+      if(!img?.startsWith('data:image/png;base64,')||epoch!==s.epoch) fail('二维码已失效');
+      s.qr={key,until:Date.now()+150000};
+      return {img};
+    }
+    if(op==='check') {
+      radio.limit(p,'check',1600);
+      const q=s.qr;
+      if(!q||q.until<Date.now()) return {code:800};
+      const {body,cookie}=await call(api,'login_qr_check',{key:q.key,timestamp:Date.now()});
+      if(q!==s.qr) return {code:800};
+      if(body.code===803) {
+        const granted=Array.isArray(cookie)?cookie.map(c=>c.split(';')[0]).join('; '):'';
+        if(!granted || !/(?:^|;\s*)MUSIC_U=/.test(granted)) fail('登录未完成，请刷新二维码');
+        s.cookie=granted;s.qr=null;s.epoch++;s.media=null;s.personal=null;s.member=null;
+        p.limits.delete('stream');p.limits.delete('personal');
+        membership(api,s).catch(()=>{});
+      }
+      if(body.code===800) s.qr=null;
+      return {code:body.code};
+    }
+    if(op==='cancel') {s.epoch++;s.qr=null;return {}}
+    fail('未知操作');
+  }
+  async function client(s,p,d) {
+    switch(d.op) {
+      case 'state':return state(s,d.rev);
+      case 'stream':return stream(s,d.serial,d.br);
+      case 'member':
+        radio.limit(p,'member',8000);
+        return {member:await membership(api,s)};
+      case 'qr':case 'check':case 'logout':case 'cancel':return auth(s,p,d.op);
+      default:return command(p,d);
+    }
+  }
+  async function command(p,d) {
+    switch(d.op) {
+      case 'search':return {songs:await radio.search(p,d.q)};
+      case 'add':return {message:await radio.add(p,d.id)};
+      case 'skip':case 'pause':case 'remove':case 'clear':return {message:radio.action(p,d.op,d.id)};
+      default:fail('没有这个操作');
+    }
+  }
+  async function game(d) {
+    switch(d.op) {
+      case 'join':revoke(d.user);radio.join(d.user,d.name,d.admin);radio.update();return {};
+      case 'quit':revoke(d.user);radio.leave(d.user);radio.update();return {};
+      case 'status':return {message:'Fabric 已连接 '+native.size+' 人 · '+radio.queue.length+' 首待播'};
+      case 'native': {
+        const p=radio.player(d.user);
+        p.admin=!!d.admin;
+        if(!native.has(p.id))native.set(p.id,{id:p.id,epoch:0});
+        const s=native.get(p.id);
+        if(d.payload.op==='solo')return personal(s,p,d.payload.id,d.payload.br);
+        return client(s,p,d.payload);
+      }
+      case 'ticket': {
+        const p=radio.player(d.user);
+        radio.limit(p,'ticket',1500);
+        for(const [t,k] of tickets) if(k.id===d.user) tickets.delete(t);
+        const t=token();tickets.set(t,{id:p.id,expires:Date.now()+120000});
+        return {link:origin+'/#'+(d.login?'login/':'')+t};
+      }
+    }
+    const p=radio.player(d.user);p.admin=!!d.admin;
+    return command(p,d);
+  }
+  async function web(req,d) {
+    if(d.op==='open') {
+      const t=tickets.get(d.ticket);
+      if(!t||t.expires<Date.now()) fail('链接已过期。回到游戏输入 /music listen');
+      const p=radio.player(t.id);
+      revoke(p.id);
+      const key=token(),now=Date.now();
+      sessions.set(key,{id:p.id,created:now,active:now,epoch:0});
+      return {key,player:p.name};
+    }
+    const key=req.headers.authorization?.match(/^Bearer ([\w-]{43})$/)?.[1];
+    const s=sessions.get(key);
+    if(!s) fail('听歌连接已结束，请在游戏中输入 /music listen');
+    const p=radio.player(s.id);
+    s.active=Date.now();
+    return client(s,p,d);
+  }
+  const pages={'/':['text/html',file('index.html')],'/app.js':['text/javascript',file('app.js')],'/style.css':['text/css',file('style.css')],'/echo.svg':['image/svg+xml',file('echo.svg')]};
+  const server=http.createServer(async(req,res)=>{
+    res.setHeader('Cache-Control','no-store');
+    res.setHeader('Referrer-Policy','no-referrer');
+    res.setHeader('X-Content-Type-Options','nosniff');
+    res.setHeader('Content-Security-Policy',"default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; connect-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: https://*.music.126.net https://*.music.163.com; media-src https://*.music.126.net https://*.music.163.com");
+    if(req.method==='GET' && Object.hasOwn(pages,req.url)) {
+      const [type,content]=pages[req.url];
+      res.writeHead(200,{'Content-Type':type+'; charset=utf-8'});return res.end(content);
+    }
+    if(req.method!=='POST'||req.url!=='/api'||req.headers.origin!==origin||
+       req.headers['content-type']!=='application/json') {res.writeHead(403);return res.end()}
+    res.setHeader('Content-Type','application/json; charset=utf-8');
+    try {
+      const chunks=[];let len=0;
+      for await(const chunk of req) {
+        if((len+=chunk.length)>2048) {res.writeHead(413);return res.end()}
+        chunks.push(chunk);
+      }
+      const data=JSON.parse(Buffer.concat(chunks).toString());
+      const reply=await web(req,data);
+      res.end(JSON.stringify(reply));
+    } catch(e) {res.end(JSON.stringify({error:message(e)}))}
+  });
+  server.requestTimeout=15000;
+  server.maxConnections=256;
+  return {server,game,radio,close(){clearInterval(timer);sessions.clear();tickets.clear();server.close();server.closeAllConnections()}};
+}
+module.exports={service};
+if(require.main===module) {
+  // Only protocol messages are written to stdout. Library diagnostics may contain personal data.
+  for(const k of ['debug','log','info','warn','error','trace','dir']) console[k]=()=>{};
+  const send=data=>process.stdout.write(JSON.stringify(data)+'\n');
+  const cfg=JSON.parse(process.env.ECHOMUSIC_CONFIG);
+  const external=new URL(cfg.url);
+  if(external.pathname!=='/'||(!['127.0.0.1','localhost','[::1]'].includes(external.hostname)&&external.protocol!=='https:')) {
+    send({event:'fault',reason:'请配置独立域名的 HTTPS 地址或本地回环地址'});process.exit(1);
+  }
+  const api=require('NeteaseCloudMusicApi');
+  const app=service(api,cfg,send);
+  app.server.on('error',e=>{send({event:'fault',reason:e.code});process.exitCode=1;app.close();process.stdin.destroy()});
+  if(cfg.web)app.server.listen(cfg.port,cfg.bind,()=>send({event:'ready'}));
+  else send({event:'ready'});
+  const lines=createInterface({input:process.stdin});
+  lines.on('line',async line=>{
+    let d;
+    try { d=JSON.parse(line); const result=await app.game(d); if(d.req) send({req:d.req,...result}) }
+    catch(e) {if(d?.req) send({req:d.req,error:message(e)})}
+  });
+  lines.on('close',()=>{app.close();process.exit(0)});
+}

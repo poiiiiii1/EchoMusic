@@ -1,0 +1,203 @@
+info:
+  namespace: echomusic
+font_images:
+  home:
+    path: gui/home
+    suggest_in_command: false
+    scale_ratio: 222
+    y_position: 13
+  results:
+    path: gui/results
+    suggest_in_command: false
+    scale_ratio: 222
+    y_position: 13
+  queue:
+    path: gui/queue
+    suggest_in_command: false
+    scale_ratio: 222
+    y_position: 13
+items:
+  touch:
+    display_name: 回声
+    enabled: true
+    resource:
+      material: PAPER
+      generate: true
+      textures:
+        - icons/touch
+  empty:
+    display_name: 回声
+    enabled: true
+    resource:
+      material: PAPER
+      generate: true
+      textures:
+        - icons/empty
+  track_1:
+    display_name: 回声
+    enabled: true
+    resource:
+      material: PAPER
+      generate: true
+      textures:
+        - icons/track_1
+  track_2:
+    display_name: 回声
+    enabled: true
+    resource:
+      material: PAPER
+      generate: true
+      textures:
+        - icons/track_2
+  track_3:
+    display_name: 回声
+    enabled: true
+    resource:
+      material: PAPER
+      generate: true
+      textures:
+        - icons/track_3
+  track_4:
+    display_name: 回声
+    enabled: true
+    resource:
+      material: PAPER
+      generate: true
+      textures:
+        - icons/track_4
+  track_5:
+    display_name: 回声
+    enabled: true
+    resource:
+      material: PAPER
+      generate: true
+      textures:
+        - icons/track_5
+  track_6:
+    display_name: 回声
+    enabled: true
+    resource:
+      material: PAPER
+      generate: true
+      textures:
+        - icons/track_6
+  track_7:
+    display_name: 回声
+    enabled: true
+    resource:
+      material: PAPER
+      generate: true
+      textures:
+        - icons/track_7
+  track_8:
+    display_name: 回声
+    enabled: true
+    resource:
+      material: PAPER
+      generate: true
+      textures:
+        - icons/track_8
+  track_9:
+    display_name: 回声
+    enabled: true
+    resource:
+      material: PAPER
+      generate: true
+      textures:
+        - icons/track_9
+  track_10:
+    display_name: 回声
+    enabled: true
+    resource:
+      material: PAPER
+      generate: true
+      textures:
+        - icons/track_10
+  track_11:
+    display_name: 回声
+    enabled: true
+    resource:
+      material: PAPER
+      generate: true
+      textures:
+        - icons/track_11
+  track_12:
+    display_name: 回声
+    enabled: true
+    resource:
+      material: PAPER
+      generate: true
+      textures:
+        - icons/track_12
+  track_13:
+    display_name: 回声
+    enabled: true
+    resource:
+      material: PAPER
+      generate: true
+      textures:
+        - icons/track_13
+  track_14:
+    display_name: 回声
+    enabled: true
+    resource:
+      material: PAPER
+      generate: true
+      textures:
+        - icons/track_14
+  track_15:
+    display_name: 回声
+    enabled: true
+    resource:
+      material: PAPER
+      generate: true
+      textures:
+        - icons/track_15
+  track_16:
+    display_name: 回声
+    enabled: true
+    resource:
+      material: PAPER
+      generate: true
+      textures:
+        - icons/track_16
+  track_17:
+    display_name: 回声
+    enabled: true
+    resource:
+      material: PAPER
+      generate: true
+      textures:
+        - icons/track_17
+  track_18:
+    display_name: 回声
+    enabled: true
+    resource:
+      material: PAPER
+      generate: true
+      textures:
+        - icons/track_18
+  track_19:
+    display_name: 回声
+    enabled: true
+    resource:
+      material: PAPER
+      generate: true
+      textures:
+        - icons/track_19
+  track_20:
+    display_name: 回声
+    enabled: true
+    resource:
+      material: PAPER
+      generate: true
+      textures:
+        - icons/track_20
+  track_21:
+    display_name: 回声
+    enabled: true
+    resource:
+      material: PAPER
+      generate: true
+      textures:
+        - icons/track_21

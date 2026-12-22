@@ -1,0 +1,153 @@
+'use strict';
+const {performance} = require('node:perf_hooks');
+const clean = (v, n) => String(v ?? '').replace(/[\u0000-\u001f§\u202a-\u202e\u2066-\u2069]/g,' ').trim().slice(0,n);
+const fail = message => {throw new UserError(message)};
+class UserError extends Error {}
+function cdn(value) {
+  if (!value) return '';
+  try {
+    const u = new URL(value);
+    if (['http:','https:'].includes(u.protocol) && !u.port && !u.username && !u.password &&
+        /\.(?:music\.126\.net|music\.163\.com)$/.test(u.hostname)) {
+      u.protocol='https:';
+      return u.href;
+    }
+  } catch {}
+  return '';
+}
+function song(s) {
+  return {
+    id:String(s.id), name:clean(s.name,80),
+    artist:clean((s.ar || s.artists || []).map(a=>a.name).join(' / '),100) || '未知歌手',
+    cover:cdn(s.al?.picUrl || s.album?.picUrl), ms:Number(s.dt || s.duration),
+    fee:Number(s.fee) || 0
+  };
+}
+function lrc(raw) {
+  const lines=[], offset=Number(/\[offset:\s*([+-]?\d+)\]/i.exec(raw)?.[1]) || 0;
+  for (const row of String(raw || '').split(/\r?\n/)) {
+    const stamps = /\[(\d{1,3}):([0-5]\d)(?:[.:](\d{1,3}))?\]/g;
+    const text=clean(row.replace(stamps,''),140);
+    if (!text) continue;
+    for(const m of row.matchAll(stamps)) {
+      const at=Math.max(0,Number(m[1])*60000+Number(m[2])*1000+Number((m[3]||'').padEnd(3,'0'))-offset);
+      lines.push({at,text});
+      if(lines.length>=1000) break;
+    }
+    if(lines.length>=1000) break;
+  }
+  return lines.sort((a,b)=>a.at-b.at).filter((s,i,a)=>!i||a[i-1].at!==s.at);
+}
+async function call(api,method,opts) {
+  let timer;
+  try {
+    const res=await Promise.race([api[method](opts),new Promise((_,reject)=>{
+      timer=setTimeout(()=>reject(new UserError('网易云响应超时，请稍后再试')),10500);
+    })]);
+    if(!res || !res.body) fail('网易云没有返回数据');
+    return res;
+  } catch(e) {
+    if(e instanceof UserError) throw e;
+    if(e?.body?.code===-460) fail('网易云暂时限制了本次请求，请稍后再试');
+    fail('网易云连接失败，请稍后再试');
+  } finally {clearTimeout(timer)}
+}
+class Radio {
+  constructor(api,config,emit,clock=()=>performance.now()) {
+    this.api=api; this.cfg=config; this.emit=emit; this.clock=clock;
+    this.songs=new Map(); this.queue=[]; this.current=null; this.lines=[];
+    this.players=new Map(); this.votes=new Set(); this.serial=0; this.rev=0;
+    this.started=0; this.paused=null;
+  }
+  player(id) {return this.players.get(id) || fail('请先进入游戏并重新打开听歌页')}
+  join(id,name,admin) {this.players.set(id,{id,name:clean(name,32),admin,limits:new Map()})}
+  leave(id) {this.players.delete(id); this.votes.delete(id)}
+  limit(p,type,ms) {
+    const now=this.clock(), left=(p.limits.get(type)||0)-now;
+    if(left>0) fail('请等 '+Math.ceil(left/1000)+' 秒再试');
+    p.limits.set(type,now+ms);
+  }
+  cache(s) {
+    if(!/^[1-9]\d{0,14}$/.test(s.id)||!s.name||!(s.ms>0)) return false;
+    this.songs.set(s.id,s);
+    if(this.songs.size>600) this.songs.delete(this.songs.keys().next().value);
+    return true;
+  }
+  async search(p,q) {
+    this.limit(p,'search',1500);
+    const keywords=clean(q,60);
+    if (!keywords) fail('请输入歌名或歌手');
+    const {body}=await call(this.api,'cloudsearch',{keywords,type:1,limit:21});
+    const songs=(body.result?.songs||[]).map(song).filter(s=>this.cache(s));
+    if(!songs.length) fail('没找到歌曲，换个关键词试试');
+    return songs;
+  }
+  elapsed(){return !this.current ? 0 : Math.max(0,(this.paused??this.clock())-this.started)}
+  snapshot() {
+    return {rev:this.rev,serial:this.serial,track:this.current,queue:this.queue,lines:this.lines,
+      paused:this.paused!==null,position:Math.round(this.elapsed()),votes:this.votes.size,needed:this.needed()};
+  }
+  needed(){return Math.floor(this.players.size/2)+1}
+  update(){this.rev++;this.emit(this.snapshot())}
+  async resolve(id) {
+    id=String(id);
+    if(!/^[1-9]\d{0,14}$/.test(id)) fail('请输入正确的歌曲 ID');
+    let s=this.songs.get(id);
+    if(!s) {
+      const {body}=await call(this.api,'song_detail',{ids:id});
+      if(!body.songs?.length) fail('找不到这首歌');
+      s=song(body.songs[0]);
+      if(s.id!==id||!this.cache(s)) fail('歌曲信息不完整');
+    }
+    if(s.ms>this.cfg.maxMinutes*60000) fail('歌曲超过 '+this.cfg.maxMinutes+' 分钟');
+    return s;
+  }
+  async add(p,id) {
+    this.limit(p,'request',this.cfg.cooldown*1000);
+    const s=await this.resolve(id);
+    id=s.id;
+    if(this.player(p.id)!==p) fail('连接已更新，请重试');
+    if(this.current?.id===id || this.queue.some(t=>t.id===id)) fail('这首歌已经在播放或排队了');
+    if(this.queue.length>=this.cfg.maxQueue) fail('队列已满，稍后再试');
+    if(!p.admin && this.queue.filter(t=>t.owner===p.id).length>=this.cfg.perPlayer) fail('你排队的歌曲已达上限');
+    this.queue.push({...s,owner:p.id,by:p.name});
+    if(!this.current) this.next(); else this.update();
+    return '已点播「'+s.name+'」'+(this.current.id===id?'':' · 排在第 '+this.queue.length+' 首');
+  }
+  next() {
+    this.current=this.queue.shift()||null;
+    this.started=this.clock(); this.paused=null; this.lines=[]; this.votes.clear();
+    const serial=++this.serial;
+    this.update();
+    if(!this.current) return;
+    call(this.api,'lyric',{id:this.current.id}).then(({body})=>{
+      if(this.serial!==serial) return;
+      this.lines=lrc(body.lrc?.lyric); this.update();
+    }).catch(()=>{}); // Lyrics are optional. Never interrupt playback on a missing LRC.
+  }
+  tick(){if(this.current && this.paused===null && this.elapsed()>=this.current.ms) this.next()}
+  action(p,op,id) {
+    if(op==='clear' && p.admin) {this.queue=[];this.next();return '已停止播放并清空队列'}
+    if(op==='remove') {
+      const i=this.queue.findIndex(t=>t.id===String(id));
+      if(i===-1) fail('这首歌已离开队列');
+      if(!p.admin && this.queue[i].owner!==p.id) fail('只能撤回自己点的歌曲');
+      this.queue.splice(i,1);this.update();return '已从队列中移除';
+    }
+    if(!this.current) fail('还没有人在播放音乐');
+    if(String(id)!==String(this.current.id)) fail('歌曲已切换，请重试');
+    const owner=p.admin || this.current.owner===p.id;
+    if(op==='skip') {
+      this.votes.add(p.id);
+      if(owner || this.votes.size>=this.needed()) {this.next();return '已切歌'}
+      this.update();return '已投票 · '+this.votes.size+' / '+this.needed();
+    }
+    if(op==='pause' && owner) {
+      if(this.paused===null) this.paused=this.clock();
+      else {this.started+=this.clock()-this.paused;this.paused=null}
+      this.update(); return this.paused===null?'已继续播放':'已暂停';
+    }
+    fail('只有点歌人和管理员能控制当前歌曲');
+  }
+}
+module.exports={Radio,UserError,call,cdn,lrc,fail};

@@ -1,0 +1,19 @@
+# 本机测试可直接使用。给外网玩家使用时，把 public-url 改为独立的 HTTPS 域名。
+# 通过反向代理转发到此回环端口。请勿对外直接暴露 HTTP。
+web:
+  # 使用 Fabric 模组时不需要网页。启用后供没有模组的玩家选用。
+  enabled: false
+  bind: '127.0.0.1'
+  port: 17863
+  public-url: 'http://127.0.0.1:17863'
+# Node.js 20 或更新版本。也可填写 node.exe 的完整路径。
+node: 'node'
+# ItemsAdder 已安装且玩家成功加载资源包时启用
+itemsadder: true
+# off 关闭、mini 仅动态歌词、full 显示进度和动态歌词
+lyrics-default: 'off'
+queue:
+  max-songs: 21
+  per-player: 3
+  cooldown-seconds: 5
+  max-song-minutes: 15

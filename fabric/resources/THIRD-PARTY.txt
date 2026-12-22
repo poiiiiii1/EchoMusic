@@ -1,0 +1,5 @@
+EchoMusic includes the unmodified javazoom.jl.decoder classes and data from JLayer 1.0.1.
+Copyright by the JavaLayer authors, JavaZOOM and contributors, distributed under the GNU Library General Public License version 2 or later.
+Library source and notices: https://repo.maven.apache.org/maven2/javazoom/jlayer/1.0.1/jlayer-1.0.1-sources.jar
+Original library: https://repo.maven.apache.org/maven2/javazoom/jlayer/1.0.1/jlayer-1.0.1.jar
+The decoder classes can be replaced by rebuilding with a compatible jlayer.jar in build/fabric using fabric/build.ps1.

@@ -1,0 +1,305 @@
+package cn.echo.fabric;
+
+import com.google.gson.*;
+import java.awt.image.BufferedImage;
+import java.io.*;
+import java.nio.file.Path;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import java.util.function.Consumer;
+import javax.imageio.ImageIO;
+
+final class PlayerModel {
+    static final class Song {
+        String id,name,artist,cover,by,owner; int ms,fee;
+        String id(){return id;} String name(){return name;} String artist(){return artist;}
+        String by(){return by;} String owner(){return owner;} int ms(){return ms;} int fee(){return fee;}
+    }
+    static final class Lyric { int at; String text; int at(){return at;} String text(){return text;} }
+    private static final Gson gson=new Gson();
+    private final Consumer<JsonObject> sender;
+    private final Consumer<Runnable> main;
+    final Audio audio=new Audio();
+    String screen="home",query="",note="",nick="",tier="",me="",loginStatus="",error="";
+    boolean connected,admin,logged,muted,pending,solo,playback;
+    int revision=-1,serial=-1,scroll,lyrics=2,dirty;
+    long nextState,noticeUntil,nextCheck,transition,latestReply;
+    int request,streamSeq,qrSeq,checkSeq,searchSeq,accountSeq,soloSeq,actualBitrate,coverVersion;
+    long qualityDue;
+    String soloTarget="";
+    Settings prefs=new Settings();
+    private Path preferenceFile;
+    void loadSettings(Path file){preferenceFile=file;prefs=Settings.load(file);changed();}
+    void changed(){lyrics=prefs.visible?(prefs.style==1?1:2):0;dirty++;}
+    void saveSettings(){
+        changed();
+        try{prefs.save(preferenceFile);}catch(IOException e){notice("设置写入失败，本次游戏仍有效");}
+    }
+    BufferedImage cover,code;
+    Song track;
+    List<Song> queue=Collections.emptyList(),results=Collections.emptyList();
+    List<Lyric> lines=Collections.emptyList();
+    PlayerModel(Consumer<JsonObject> sender,Consumer<Runnable> main){this.sender=sender;this.main=main;}
+    static long now(){return System.nanoTime()/1000000;}
+    void notice(String s){note=s;noticeUntil=now()+3400;dirty++;}
+    private static String str(JsonObject obj,String key){
+        return obj.has(key)&&!obj.get(key).isJsonNull()?obj.get(key).getAsString():"";
+    }
+    private int send(String op,String... args){
+        JsonObject d=new JsonObject();d.addProperty("op",op);d.addProperty("seq",++request);
+        for(int i=0;i<args.length;i+=2)d.addProperty(args[i],args[i+1]);
+        sender.accept(d);return request;
+    }
+    void tick(){
+        long ms=now();
+        if(connected){
+            if(ms>=nextState){send("state","rev",String.valueOf(revision));nextState=ms+1450;}
+            if(nextCheck>0 && ms>=nextCheck){nextCheck=0;checkSeq=send("check");}
+            if(qualityDue!=0&&ms>=qualityDue){
+                qualityDue=0;
+                if(solo&&!soloTarget.isEmpty())selectSolo(soloTarget);
+                else requestAudio();
+            }
+            if(solo&&track!=null&&!audio.paused&&audio.target()>=track.ms){
+                audio.stop();audio.sync(track.ms,true);dirty++;
+            }
+        }
+    }
+    void page(String value){
+        if(solo&&value.equals("queue"))value="search";
+        if(screen.equals("login")&&!value.equals("login"))cancelQr();
+        screen=value;scroll=0;dirty++;
+        if(screen.equals("login")&&!logged&&qrSeq==0)qr();
+    }
+    void cancelQr(){
+        if(qrSeq!=0||checkSeq!=0)send("cancel");
+        qrSeq=0;checkSeq=0;nextCheck=0;code=null;
+    }
+    void qr(){
+        nextCheck=0;checkSeq=0;code=null;loginStatus="正在获取二维码…";qrSeq=send("qr");dirty++;
+    }
+    void search(){
+        if(query.trim().isEmpty()){notice("先输入歌名或歌手");return;}
+        pending=true;scroll=0;results=Collections.emptyList();searchSeq=send("search","q",query.trim());dirty++;
+    }
+    void action(String op,String id){send(op,"id",id);}
+    void logout(){accountSeq=send("logout");}
+    void member(){accountSeq=send("member");notice("正在查询账号权益");}
+    void toggleSound(){
+        if(solo){playPause();return;}
+        muted=!muted;
+        if(muted){audio.stop();streamSeq=0;notice("已暂停本机收听");}
+        else {requestAudio();notice("已跟随全服进度");}
+    }
+    void requestAudio(){
+        if(solo){if(track!=null)selectSolo(track.id());return;}
+        if(track==null||muted||streamSeq!=0)return;
+        error="";audio.error="";
+        streamSeq=send("stream","serial",String.valueOf(serial),"br",bitrate());
+        dirty++;
+    }
+    private String bitrate(){return Integer.toString(Settings.BITRATES[prefs.quality]);}
+    void quality(int level){
+        if(!playback||prefs.quality==level)return;
+        prefs.quality=level;saveSettings();
+        qualityDue=now()+700;
+        streamSeq=soloSeq=0;
+    }
+    void mode(boolean personal){
+        if(!playback||solo==personal)return;
+        solo=personal;qualityDue=0;soloTarget="";
+        streamSeq=soloSeq=0;muted=false;
+        resetTrack(null,Collections.emptyList());
+        audio.sync(0,true);
+        if(!solo){revision=-1;serial=-1;nextState=0;}
+        page(solo?"search":"home");
+    }
+    void pick(Song song){
+        if(solo){qualityDue=0;selectSolo(song.id());}
+        else action("add",song.id());
+    }
+    private void selectSolo(String id){
+        if(!solo||!playback||id.isEmpty())return;
+        soloTarget=id;error="";audio.error="";
+        soloSeq=send("solo","id",id,"br",bitrate());dirty++;
+    }
+    void playPause(){
+        if(track==null){page("search");return;}
+        if(solo){
+            if(audio.paused&&position()>=track.ms){
+                audio.sync(0,false);requestAudio();
+            }else{
+                audio.sync(position(),!audio.paused);
+                if(!audio.paused&&!audio.playing&&(!audio.error.isEmpty()||!error.isEmpty()))requestAudio();
+            }
+            dirty++;return;
+        }
+        if(muted){toggleSound();return;}
+        if(owner()&&(audio.paused||audio.playing))action("pause",track.id());
+        else if(!audio.playing)requestAudio();
+        else toggleSound();
+    }
+    private void resetTrack(Song next,List<Lyric> lyrics){
+        track=next;lines=lyrics;audio.stop();actualBitrate=0;error="";cover=null;transition=now();
+        int version=++coverVersion;
+        if(track!=null&&track.cover!=null&&!track.cover.trim().isEmpty())loadCover(track.cover,version);
+    }
+    void lyrics(String value){
+        if("mini".equals(value)){prefs.style=1;prefs.visible=true;}
+        else if("full".equals(value)){prefs.style=0;prefs.visible=true;}
+        else if("off".equals(value))prefs.visible=false;
+        else prefs.visible=!prefs.visible;
+        saveSettings();notice(prefs.visible?Settings.STYLES[prefs.style]+"歌词已开启":"歌词已关闭");
+    }
+    boolean owner(){return !solo&&track!=null&&(admin||me.equals(track.owner));}
+    long position(){return track==null?0:Math.min(track.ms,Math.max(0,audio.target()));}
+    int index(){
+        long pos=position()+60;
+        int lo=0,hi=lines.size();
+        while(lo<hi){int mid=(lo+hi)>>>1;if(lines.get(mid).at<=pos)lo=mid+1;else hi=mid;}
+        return lo-1;
+    }
+    private void memberData(JsonObject data){
+        if(!data.has("member")||!data.get("member").isJsonObject())return;
+        JsonObject obj=data.getAsJsonObject("member");
+        nick=str(obj,"nick");tier=str(obj,"tier");
+    }
+    void response(JsonObject d){
+        String op=str(d,"op");int seq=d.has("seq")?d.get("seq").getAsInt():0;
+        if((op.equals("stream")&&seq!=streamSeq)||(op.equals("solo")&&seq!=soloSeq)||(op.equals("qr")&&seq!=qrSeq)||
+           (op.equals("check")&&seq!=checkSeq)||(op.equals("search")&&seq!=searchSeq))return;
+        if(!op.equals("state")&&!op.equals("changed"))dirty++;
+        if(d.has("error")){
+            String msg=str(d,"error");
+            if(op.equals("stream")){if(!audio.playing)error=msg;streamSeq=0;}
+            if(op.equals("solo")){if(!audio.playing)error=msg;soloSeq=0;}
+            if(op.equals("search"))pending=false;
+            if(op.equals("check")||op.equals("qr")){loginStatus=msg;nextCheck=0;}
+            notice(msg);return;
+        }
+        switch(op){
+            case "ready": {
+                connected=true;revision=-1;serial=-1;nextState=0;latestReply=0;
+                solo=false;streamSeq=soloSeq=0;resetTrack(null,Collections.emptyList());
+            }
+            break;
+            case "changed": nextState=0;
+            break;
+            case "state": {
+                if(seq<latestReply)return;
+                latestReply=seq;
+                int r=d.get("rev").getAsInt(),next=d.get("serial").getAsInt();
+                boolean switched=serial!=next,wasLogged=logged;
+                String previousTier=tier,previousNick=nick;
+                boolean wasAdmin=admin,hadPlayback=playback;
+                logged=d.get("logged").getAsBoolean();admin=d.get("admin").getAsBoolean();me=str(d,"me");
+                playback=d.has("playback")&&d.get("playback").getAsInt()>=1;
+                if(!logged){tier="";nick="";}else memberData(d);
+                if(wasLogged!=logged||wasAdmin!=admin||hadPlayback!=playback||!previousTier.equals(tier)||!previousNick.equals(nick))dirty++;
+                if(d.has("track")){
+                    dirty++;
+                    queue=Arrays.asList(gson.fromJson(d.get("queue"),Song[].class));
+                    if(!solo){
+                        List<Lyric> updated=Arrays.asList(gson.fromJson(d.get("lines"),Lyric[].class));
+                        if(switched)resetTrack(gson.fromJson(d.get("track"),Song.class),updated);
+                        else lines=updated;
+                    }
+                    revision=r;serial=next;
+                }else if(r!=revision){nextState=0;return;}
+                if(solo){
+                    if(wasLogged!=logged&&track!=null){audio.stop();soloSeq=0;selectSolo(track.id());}
+                    return;
+                }
+                boolean paused=d.get("paused").getAsBoolean();
+                if(audio.paused!=paused)dirty++;
+                audio.sync(d.get("position").getAsLong(),paused);
+                if(switched||wasLogged!=logged)streamSeq=0;
+                if(wasLogged&&!logged)audio.stop();
+                if(switched || wasLogged!=logged)requestAudio();
+            }
+            break;
+            case "stream": {
+                streamSeq=0;
+                if(!solo&&!muted&&d.get("serial").getAsInt()==serial)playSource(d);
+            }
+            break;
+            case "solo": {
+                soloSeq=0;
+                if(!solo)return;
+                Song next=gson.fromJson(d.get("track"),Song.class);
+                if(track==null||!track.id().equals(next.id())){
+                    resetTrack(next,Arrays.asList(gson.fromJson(d.get("lines"),Lyric[].class)));
+                    audio.sync(0,false);page("home");
+                }
+                playSource(d);
+            }
+            break;
+            case "search": {pending=false;results=Arrays.asList(gson.fromJson(d.get("songs"),Song[].class));}
+            break;
+            case "qr": {
+                try {
+                    String img=str(d,"img");
+                    byte[] data=Base64.getDecoder().decode(img.substring(img.indexOf(',')+1));
+                    code=readImage(new ByteArrayInputStream(data),768);
+                    loginStatus="用网易云音乐 App 扫一扫";nextCheck=now()+2400;
+                }catch(Exception e){loginStatus="二维码加载失败，请点击刷新";}
+            }
+            break;
+            case "check": {
+                int status=d.get("code").getAsInt();
+                if(status==803){
+                    qrSeq=checkSeq=0;nextCheck=0;code=null;nextState=0;
+                    page("home");notice("登录成功，正在查询会员权益");
+                }else if(status==801||status==802){
+                    if(status==802)loginStatus="已扫码，请在手机上确认";
+                    nextCheck=now()+2400;
+                }else{code=null;loginStatus="二维码已失效，请点击刷新";}
+            }
+            break;
+            case "member": {memberData(d);notice("权益查询完成");nextState=0;}
+            break;
+            case "logout": {page("home");nextState=0;notice("已退出网易云账号");}
+            break;
+            default: {if(d.has("message"))notice(str(d,"message"));nextState=0;}
+        }
+    }
+    private void playSource(JsonObject data){
+        actualBitrate=data.has("br")?data.get("br").getAsInt():0;
+        error="";
+        audio.play(str(data,"url"));
+    }
+    private static BufferedImage readImage(InputStream in,int max)throws IOException{
+        try(javax.imageio.stream.ImageInputStream img=ImageIO.createImageInputStream(in)){
+            Iterator<javax.imageio.ImageReader> it=ImageIO.getImageReaders(img);
+            if(!it.hasNext())throw new IOException();
+            javax.imageio.ImageReader reader=it.next();
+            try{
+                reader.setInput(img);
+                if(reader.getWidth(0)>max||reader.getHeight(0)>max)throw new IOException();
+                return reader.read(0);
+            }finally{reader.dispose();}
+        }
+    }
+    private void loadCover(String url,int version){
+        Compat.background(()->{
+            try(InputStream in=Audio.open(url+"?param=600y600",4000000)){
+                BufferedImage im=readImage(new ByteArrayInputStream(Compat.bytes(in,4000000)),2048);
+                main.accept(()->{if(version==coverVersion){cover=im;dirty++;}});
+            }catch(Exception ignored){}
+        });
+    }
+    String hint(){
+        if(!connected)return "等待连接回声服务器";
+        if(!error.isEmpty())return error;
+        if(!audio.error.isEmpty())return audio.error;
+        if(track==null)return solo?(soloSeq!=0?"正在加载耳机音源…":"从搜索结果选择一首歌"):"点一首歌，邀请大家一起听";
+        if(solo){
+            if(audio.paused)return position()>=track.ms?"播放结束":"耳机播放已暂停";
+            return audio.playing?"耳机模式 · 仅自己收听":"正在加载耳机音源…";
+        }
+        if(audio.paused)return "全服已暂停";
+        if(muted)return "本机已暂停";
+        if(!audio.playing)return "正在加载音频…";
+        return "由 "+track.by+" 点播";
+    }
+}

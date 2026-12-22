@@ -1,0 +1,18 @@
+name: EchoMusic
+version: 2.2.0
+main: cn.echo.music.EchoMusic
+api-version: '1.16'
+softdepend: [ItemsAdder]
+description: 回声 · 网易云音乐共享点歌台
+commands:
+  music:
+    description: 打开回声点歌台
+    aliases: [echo163, ncm, wyym]
+    usage: /music
+permissions:
+  echomusic.use:
+    default: true
+    description: 允许点歌、收听和显示歌词
+  echomusic.admin:
+    default: op
+    description: 管理队列，切歌和暂停

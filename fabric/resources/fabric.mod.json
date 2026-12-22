@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "echomusic",
+  "version": "2.2.0",
+  "name": "回声 · EchoMusic",
+  "description": "游戏内同步听歌、扫码登录与滚动歌词",
+  "environment": "client",
+  "entrypoints": { "client": ["cn.echo.fabric.EchoClient"] },
+  "depends": { "fabricloader": ">=0.16.0", "minecraft": "1.21.1", "java": ">=21", "fabric-api": "*" }
+}

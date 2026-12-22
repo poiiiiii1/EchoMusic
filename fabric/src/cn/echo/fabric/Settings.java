@@ -1,0 +1,69 @@
+package cn.echo.fabric;
+
+import com.google.gson.Gson;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.util.UUID;
+
+/** Local preferences. Includes no session, QR code, music profile or server address. */
+final class Settings {
+    private static final Gson GSON=new Gson();
+    int theme, style, scale=100, opacity=64, motion=1, quality=2;
+    boolean visible=true;
+    double x=.5,y=1;
+    static final String[] THEMES={"雾紫","薄荷","蜜桃","夜海","曜金"};
+    static final String[] STYLES={"滚动","单行","逐字","唱片"};
+    static final String[] MOTION={"关闭","轻弹","上滑"};
+    static final int[] BITRATES={128000,192000,320000};
+    // ink, muted, accent, surface, track, card, canvas start/middle/end, lyric, HUD background
+    static final int[][] COLORS={
+        {0x27213e,0x746d89,0x7652e4,0xffffff,0xebe6fb,0xffffff,0xffeee7,0xf2efff,0xe2e9ff,0xffdcf2,0x161228},
+        {0x123833,0x4b756d,0x087b65,0xffffff,0xd7ede5,0xffffff,0xf3ffe5,0xdff5ee,0xbfe8e5,0x9effd3,0x092b29},
+        {0x472329,0x925c62,0xbd425e,0xffffff,0xf9dce1,0xffffff,0xfff2df,0xffe0e7,0xf3deff,0xffcfaa,0x351927},
+        {0xf1f5ff,0xb0beda,0x4872dc,0x27334d,0x19233d,0x202d46,0x101a2d,0x1c2942,0x292248,0x8cdaff,0x081020},
+        {0xfff1d9,0xc6bcaa,0x98652b,0x392f28,0x27211e,0x302923,0x171618,0x241f1c,0x392a1e,0xffd78f,0x170f0c}
+    };
+    int[] colors(){return COLORS[theme];}
+    boolean dark(){return theme>=3;}
+    int height(){return style==0?126:style==1?58:style==2?74:106;}
+    static double unit(double v){return Double.isFinite(v)?Math.max(0,Math.min(1,v)):.5;}
+    private static int clamp(int v,int lo,int hi){return Math.max(lo,Math.min(hi,v));}
+    void validate(){
+        theme=clamp(theme,0,THEMES.length-1);style=clamp(style,0,STYLES.length-1);
+        motion=clamp(motion,0,MOTION.length-1);scale=clamp(scale,60,160);
+        quality=clamp(quality,0,BITRATES.length-1);
+        opacity=clamp(opacity,0,100);x=unit(x);y=unit(y);
+    }
+    static Settings load(Path file){
+        if(file!=null&&Files.isRegularFile(file))try{
+            if(Files.size(file)>4096)return new Settings();
+            Settings p=GSON.fromJson(new String(Files.readAllBytes(file),StandardCharsets.UTF_8),Settings.class);
+            if(p!=null){p.validate();return p;}
+        }catch(IOException|RuntimeException ignored){}
+        return new Settings();
+    }
+    void save(Path file)throws IOException{
+        if(file==null)return;
+        validate();
+        Files.createDirectories(file.getParent());
+        Path tmp=Files.createTempFile(file.getParent(),"echo-",".tmp");
+        try{
+            Files.write(tmp,GSON.toJson(this).getBytes(StandardCharsets.UTF_8));
+            try{Files.move(tmp,file,StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE);}
+            catch(AtomicMoveNotSupportedException ex){Files.move(tmp,file,StandardCopyOption.REPLACE_EXISTING);}
+        }finally{Files.deleteIfExists(tmp);}
+    }
+    /** Fractions describe the available free space around the HUD, independent of GUI scale. */
+    int[] bounds(int sw,int sh,double zoom){
+        int w=Math.min(Math.max(1,sw-12),(int)Math.round(Math.max(174,660/zoom)*scale/100.0));
+        int h=Math.max(1,(int)Math.round(w*height()/620.0));
+        int inset=Math.min(54,Math.max(5,sh/4));
+        return new int[]{6+(int)Math.round(x*Math.max(0,sw-w-12)),6+(int)Math.round(y*Math.max(0,sh-h-inset-6)),w,h};
+    }
+    void move(int left,int top,int sw,int sh,double zoom){
+        int[] b=bounds(sw,sh,zoom);
+        x=unit((left-6.0)/Math.max(1,sw-b[2]-12));
+        y=unit((top-6.0)/Math.max(1,sh-b[3]-Math.min(54,Math.max(5,sh/4))-6));
+    }
+}
