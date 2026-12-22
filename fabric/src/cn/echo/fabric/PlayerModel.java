@@ -51,6 +51,8 @@ final class PlayerModel {
         try{prefs.save(preferenceFile);}catch(IOException e){notice("设置写入失败，本次游戏仍有效");}
     }
     BufferedImage cover,code;
+    private final Map<String,BufferedImage> playlistCovers=new LinkedHashMap<>(24,.75f,true);
+    private final Set<String> loadingCovers=new HashSet<>();
     Song track;
     List<Song> queue=Collections.emptyList(),results=Collections.emptyList();
     List<Lyric> lines=Collections.emptyList(),translated=Collections.emptyList();
@@ -483,16 +485,45 @@ final class PlayerModel {
         if(url.isEmpty()||url.equals(coverUrl))return;
         coverUrl=url;
         Compat.background(()->{
-            String resized=url.contains("?")?url:url+"?param=512y512";
-            for(String address:new LinkedHashSet<>(Arrays.asList(resized,url))){
-                try(InputStream in=Audio.open(address,5*1024*1024)){
-                    BufferedImage im=readImage(new ByteArrayInputStream(Compat.bytes(in,5*1024*1024)),4096);
-                    main.accept(()->{if(version==coverVersion){cover=im;dirty++;}});
-                    return;
-                }catch(Exception ignored){}
-            }
-            main.accept(()->{if(version==coverVersion)requestCover();});
+            BufferedImage image=downloadCover(url,512);
+            main.accept(()->{
+                if(version!=coverVersion)return;
+                if(image==null)requestCover();
+                else{cover=image;dirty++;}
+            });
         });
+    }
+    BufferedImage playlistCover(String url){
+        if(url==null||url.isEmpty())return null;
+        if(playlistCovers.containsKey(url))return playlistCovers.get(url);
+        if(loadingCovers.size()<4&&loadingCovers.add(url))Compat.background(()->{
+            BufferedImage image=downloadCover(url,128);
+            main.accept(()->{
+                loadingCovers.remove(url);
+                playlistCovers.put(url,image);
+                if(playlistCovers.size()>32)playlistCovers.remove(playlistCovers.keySet().iterator().next());
+                dirty++;
+            });
+        });
+        return null;
+    }
+    private static BufferedImage downloadCover(String url,int size){
+        String resized=url.contains("?")?url:url+"?param="+size+"y"+size;
+        for(String address:new LinkedHashSet<>(Arrays.asList(resized,url))){
+            try(InputStream in=Audio.open(address,5*1024*1024)){
+                BufferedImage image=readImage(new ByteArrayInputStream(Compat.bytes(in,5*1024*1024)),4096);
+                if(image!=null){
+                    BufferedImage thumb=new BufferedImage(size,size,BufferedImage.TYPE_INT_RGB);
+                    java.awt.Graphics2D paint=thumb.createGraphics();
+                    paint.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION,java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+                    int edge=Math.min(image.getWidth(),image.getHeight());
+                    int left=(image.getWidth()-edge)/2,top=(image.getHeight()-edge)/2;
+                    paint.drawImage(image,0,0,size,size,left,top,left+edge,top+edge,null);
+                    paint.dispose();return thumb;
+                }
+            }catch(Exception ignored){}
+        }
+        return null;
     }
     String hint(){
         if(!connected)return "等待连接回声服务器";

@@ -117,8 +117,16 @@ final class Audio {
             seekable?"pipe,cache":"pipe"));
         if(seekable)Collections.addAll(args,"-read_ahead_limit","-1");
         Collections.addAll(args,"-i",seekable?"cache:pipe:0":"pipe:0","-vn","-sn","-dn","-ac","2","-c:a","pcm_s24le","-f","wav","pipe:1");
-        Process process=new ProcessBuilder(args).start();
-        if(epoch!=token){process.destroyForcibly();return;}
+        Path scratch=seekable?Files.createTempDirectory("echomusic-decoder-"):null;
+        Process process;
+        try{
+            ProcessBuilder builder=new ProcessBuilder(args);
+            if(scratch!=null)builder.directory(scratch.toFile());
+            process=builder.start();
+        }catch(IOException|RuntimeException e){
+            removeDecoderCache(scratch);throw e;
+        }
+        if(epoch!=token){closeDecoder(process,scratch);return;}
         decoderProcess=process;
         Compat.background(()->{
             try(InputStream errors=process.getErrorStream()){byte[] b=new byte[1024];while(errors.read(b)>=0){}}
@@ -190,10 +198,25 @@ final class Audio {
             if(epoch==token&&cursor<160)throw new IOException("Decoder returned no PCM");
             if(output!=null&&epoch==token&&!paused)output.drain();
         }finally{
-            process.destroyForcibly();
+            closeDecoder(process,scratch);
             if(output!=null)output.close();
             if(epoch==token){decoderProcess=null;line=null;playing=false;}
         }
+    }
+    private static void closeDecoder(Process process,Path scratch){
+        process.destroyForcibly();
+        if(scratch==null)return;
+        try{process.waitFor(800,java.util.concurrent.TimeUnit.MILLISECONDS);}
+        catch(InterruptedException e){Thread.currentThread().interrupt();}
+        removeDecoderCache(scratch);
+    }
+    private static void removeDecoderCache(Path scratch){
+        if(scratch==null)return;
+        try(DirectoryStream<Path> files=Files.newDirectoryStream(scratch,"ffcache*")){
+            for(Path file:files)Files.deleteIfExists(file);
+        }catch(IOException ignored){}
+        try{Files.deleteIfExists(scratch);}
+        catch(IOException ignored){scratch.toFile().deleteOnExit();}
     }
     private static SourceDataLine openLine(AudioFormat format){
         SourceDataLine output=null;

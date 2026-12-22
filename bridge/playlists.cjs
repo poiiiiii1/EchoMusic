@@ -1,5 +1,5 @@
 'use strict';
-const {call,clean,fail,song}=require('./music.cjs');
+const {call,clean,fail,song,cdn}=require('./music.cjs');
 
 const pageSize=20;
 const playlistOps=new Set(['playlistSearch','library','playlistTracks','recommend']);
@@ -11,6 +11,7 @@ function summary(row) {
     id:String(row.id),
     name:clean(row.name,80)||'歌单',
     owner:clean(row.creator?.nickname??row.copywriter,42),
+    cover:cdn(row.coverImgUrl||row.picUrl),
     count:Math.min(100000,Math.max(0,Number(row.trackCount)||0)),
     private:Number(row.privacy)===10
   };

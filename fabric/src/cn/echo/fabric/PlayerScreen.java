@@ -58,8 +58,9 @@ final class PlayerScreen extends Screen {
         double ease=1-Math.pow(1-t,3);
         double zoomIn=motion==1?1+.07*(2.35*Math.pow(t-1,3)+1.35*Math.pow(t-1,2)):1;
         double slide=(motion==2?.16:.055)*(1-ease);
-        ctx.fill(0,0,width,height,((int)(111*ease)<<24)|0xd0b24);
-        double fit=Math.min(Math.min((width-12d)/Art.W,(height-12d)/Art.H),Math.max(1.3/zoom(),.62));
+        ctx.fill(0,0,width,height,((int)(124*ease)<<24)|0x080b15);
+        double margin=width>=440&&height>=330?24d:12d;
+        double fit=Math.min(Math.min((width-margin)/Art.W,(height-margin)/Art.H),Math.max(1.3/zoom(),.62));
         int baseW=(int)Math.round(Art.W*fit),baseH=(int)Math.round(Art.H*fit);
         w=Math.max(1,(int)Math.round(baseW*zoomIn));h=Math.max(1,(int)Math.round(baseH*zoomIn));
         x=(width-w)/2;y=(height-h)/2+(int)Math.round(slide*height);

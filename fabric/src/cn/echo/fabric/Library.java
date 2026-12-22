@@ -10,7 +10,7 @@ final class Library {
     static final int PAGE_SIZE=20;
     private static final Gson GSON=new Gson();
     static final class Playlist {
-        String id,name,owner;
+        String id,name,owner,cover;
         int count;
     }
     static final class Page<T> {
