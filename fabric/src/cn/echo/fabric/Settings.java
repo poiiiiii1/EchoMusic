@@ -4,35 +4,40 @@ import com.google.gson.Gson;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
-import java.util.UUID;
 
 /** Local preferences. Includes no session, QR code, music profile or server address. */
 final class Settings {
     private static final Gson GSON=new Gson();
-    int theme, style, scale=100, opacity=64, motion=1, quality=2;
+    int theme, style, scale=100, opacity=64, motion=1, quality=2, lyricMix=2, volume=54;
     boolean visible=true;
     double x=.5,y=1;
-    static final String[] THEMES={"雾紫","薄荷","蜜桃","夜海","曜金"};
+    static final String[] THEMES={"雾紫","薄荷","蜜桃","夜海","曜金","Windows 浅色","Windows 深色"};
     static final String[] STYLES={"滚动","单行","逐字","唱片"};
     static final String[] MOTION={"关闭","轻弹","上滑"};
+    static final String[] MIX={"原文","译文","原文在上","译文在上"};
     static final int[] BITRATES={128000,192000,320000};
+    static final String[] QUALITY_IDS={"standard","higher","exhigh","lossless","hires","jyeffect","sky","vivid","dolby","jymaster"};
+    static final String[] QUALITY_LABELS={"标准","较高","极高","无损","Hi-Res","高清臻音","沉浸环绕声","臻音全景声","杜比全景声","超清母带"};
     // ink, muted, accent, surface, track, card, canvas start/middle/end, lyric, HUD background
     static final int[][] COLORS={
         {0x27213e,0x746d89,0x7652e4,0xffffff,0xebe6fb,0xffffff,0xffeee7,0xf2efff,0xe2e9ff,0xffdcf2,0x161228},
         {0x123833,0x4b756d,0x087b65,0xffffff,0xd7ede5,0xffffff,0xf3ffe5,0xdff5ee,0xbfe8e5,0x9effd3,0x092b29},
         {0x472329,0x925c62,0xbd425e,0xffffff,0xf9dce1,0xffffff,0xfff2df,0xffe0e7,0xf3deff,0xffcfaa,0x351927},
         {0xf1f5ff,0xb0beda,0x4872dc,0x27334d,0x19233d,0x202d46,0x101a2d,0x1c2942,0x292248,0x8cdaff,0x081020},
-        {0xfff1d9,0xc6bcaa,0x98652b,0x392f28,0x27211e,0x302923,0x171618,0x241f1c,0x392a1e,0xffd78f,0x170f0c}
+        {0xfff1d9,0xc6bcaa,0x98652b,0x392f28,0x27211e,0x302923,0x171618,0x241f1c,0x392a1e,0xffd78f,0x170f0c},
+        {0x172838,0x4e637a,0x0067c0,0xffffff,0xdce9f4,0xf4f9ff,0xe9f5ff,0xe3edf8,0xd0e7fc,0xbce3ff,0x0c2136},
+        {0xeaf5ff,0xafc5da,0x2366aa,0x223549,0x192b40,0x1d2e42,0x112336,0x172c43,0x203d59,0x99d6ff,0x0c1e31}
     };
     int[] colors(){return COLORS[theme];}
-    boolean dark(){return theme>=3;}
-    int height(){return style==0?126:style==1?58:style==2?74:106;}
+    boolean dark(){return theme==3||theme==4||theme==6;}
+    int height(){return (style==0?126:style==1?58:style==2?74:106)+(lyricMix>=2?25:0);}
     static double unit(double v){return Double.isFinite(v)?Math.max(0,Math.min(1,v)):.5;}
     private static int clamp(int v,int lo,int hi){return Math.max(lo,Math.min(hi,v));}
     void validate(){
         theme=clamp(theme,0,THEMES.length-1);style=clamp(style,0,STYLES.length-1);
         motion=clamp(motion,0,MOTION.length-1);scale=clamp(scale,60,160);
-        quality=clamp(quality,0,BITRATES.length-1);
+        quality=clamp(quality,0,QUALITY_IDS.length-1);
+        lyricMix=clamp(lyricMix,0,MIX.length-1);volume=clamp(volume,0,100);
         opacity=clamp(opacity,0,100);x=unit(x);y=unit(y);
     }
     static Settings load(Path file){

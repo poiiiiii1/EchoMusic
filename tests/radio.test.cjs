@@ -59,6 +59,65 @@ test('Personal playback leaves the shared queue and clock alone and returns actu
  await assert.rejects(request('b','solo',{id:'2',br:1}),/无效/);
  assert.deepEqual(calls,[{id:'2',br:320000},{id:'1',br:128000},{id:'3',br:192000}]);
 });
+test('Playlist search, suggestions and account playlists stay within the requesting session',async t=>{
+ const songPayload={id:41,name:'测试',dt:180000,ar:[{name:'歌手'}]};
+ const playlist={id:601,name:'公开歌单',trackCount:22};
+ const privateList={id:833,name:'私人歌单',trackCount:1,privacy:10};
+ const app=service({...api,
+   cloudsearch:async({type})=>{
+     assert.equal(type,1000);
+     return {body:{result:{playlists:[playlist,privateList],playlistCount:22}}};
+   },
+   search_suggest:async()=>({body:{result:{allMatch:[{keyword:'古典'},{keyword:'古典'},{keyword:'古典钢琴'}]}}}),
+   playlist_track_all:async options=>{
+     assert.equal(options.id==='833',Boolean(options.cookie));
+     return {body:{songs:[songPayload]}};
+   },
+   login_qr_key:async()=>({body:{data:{unikey:'test'}}}),
+   login_qr_create:async()=>({body:{data:{qrimg:'data:image/png;base64,AA=='}}}),
+   login_qr_check:async()=>({body:{code:803},cookie:['MUSIC_U=test-session; Path=/']}),
+   user_account:async()=>({body:{profile:{userId:101,nickname:'测试',vipType:11}}}),
+   vip_info_v2:async()=>({body:{data:{isSVip:true}}}),
+   user_playlist:async({uid,cookie})=>{
+     assert.equal(uid,'101');assert.match(cookie,/test-session/);
+     return {body:{playlist:[privateList],more:false}};
+   }
+ },cfg,()=>{});
+ t.after(()=>app.close());
+ const req=(user,op,payload={})=>app.game({user,op:'native',payload:{op,...payload}});
+ for(const user of ['a','b'])await app.game({op:'join',user,name:user});
+ const result=await req('a','playlistSearch',{q:'古典',offset:0});
+ assert.deepEqual(result.playlists.map(p=>p.id),['601']);assert.equal(result.more,true);
+ assert.deepEqual((await req('a','suggest',{q:'古'})).keywords,['古典','古典钢琴']);
+ assert.equal((await req('a','playlistTracks',{id:'601',offset:20})).more,false);
+ await assert.rejects(req('b','playlistTracks',{id:'601'}),/请先/);
+ await assert.rejects(req('a','library'),/扫码/);
+ await req('b','qr');await req('b','check');
+ assert.equal((await req('b','library')).playlists[0].id,'833');
+ assert.equal((await req('b','playlistTracks',{id:'833'})).songs[0].id,'41');
+ assert.ok(!JSON.stringify(await req('a','state')).includes('私人歌单'));
+ await req('b','logout');
+ await assert.rejects(req('b','library'),/扫码/);
+});
+test('Lossless requests carry the chosen level and translations remain an independent timeline',async t=>{
+ const app=service({...api,
+   lyric:async()=>({body:{lrc:{lyric:'[00:02.00]Original'},tlyric:{lyric:'[00:02.20]译文'}}}),
+   song_url_v1:async({id,level})=>{
+     assert.equal(level,'lossless');
+     return {body:{data:[{id,code:200,url:'https://m1.music.126.net/test',type:'flac',level,br:880000}]}};
+   }
+ },cfg,()=>{});
+ t.after(()=>app.close());
+ const req=(op,payload={})=>app.game({user:'a',op:'native',payload:{op,...payload}});
+ await app.game({op:'join',user:'a',name:'点歌人'});
+ await req('add',{id:'1'});
+ const state=await req('state');
+ assert.equal(state.track.by,'点歌人');
+ assert.equal(state.lines[0].at,2000);
+ assert.equal(state.translated[0].at,2200);
+ const source=await req('stream',{serial:state.serial,level:'lossless'});
+ assert.equal(source.level,'lossless');assert.equal(source.format,'flac');
+});
 test('LRC • seconds, offsets, repeated and unordered lines',()=>{
  assert.deepEqual(lrc('[offset:100]\n[00:04.02][00:01.4]A\n[00:03:123]B\n[00:03:123]B'),[{at:1300,text:'A'},{at:3023,text:'B'},{at:3920,text:'A'}]);
  assert.equal(lrc('no lyric').length,0);

@@ -1,6 +1,6 @@
 package cn.echo.fabric;
 
-import java.io.*;
+import java.io.File;
 import java.nio.file.*;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -11,104 +11,88 @@ import net.minecraft.client.network.*;
 import net.minecraft.client.util.ScreenshotRecorder;
 import org.lwjgl.glfw.GLFW;
 
-// Runs only as a separate test mod in the isolated local QA directory.
+// Loaded only in the dedicated local QA instance.
 public class Probe implements ClientModInitializer {
-    int tick,step; long start; boolean hidden; PlayerModel m; PlayerScreen player;
+    private int ticks,step;
+    private long start;
+    private PlayerModel model;
+    private PlayerScreen screen;
     private void click(int x,int y){
-        double a=player.x+x*player.w/(double)Art.W,b=player.y+y*player.h/(double)Art.H;
-        player.mouseClicked(a,b,0);player.mouseReleased(a,b,0);
+        double a=screen.x+x*screen.w/(double)Art.W,b=screen.y+y*screen.h/(double)Art.H;
+        screen.mouseClicked(a,b,0);screen.mouseReleased(a,b,0);
     }
+    private void next(){step++;ticks=0;}
     public void onInitializeClient(){
-        if(!new File("isolated-test").isFile())return;
-        ClientTickEvents.END_CLIENT_TICK.register(this::tick);
+        if(new File("isolated-test").isFile())ClientTickEvents.END_CLIENT_TICK.register(this::tick);
     }
-    private void write(String s){
-        try{Files.writeString(Path.of("checks.log"),s+System.lineSeparator(),StandardOpenOption.CREATE,StandardOpenOption.APPEND);}catch(IOException ignored){}
+    private void check(String value){
+        try{Files.writeString(Path.of("checks.log"),value+System.lineSeparator(),StandardOpenOption.CREATE,StandardOpenOption.APPEND);}
+        catch(Exception ignored){}
     }
-    private void shot(MinecraftClient client,String name){
-        try(var image=ScreenshotRecorder.takeScreenshot(client.getFramebuffer())){
-            image.writeTo(new File(name+".png"));
-        }catch(Exception e){write(e.getClass().getName());}
+    private void screenshot(MinecraftClient client,String name){
+        try(var im=ScreenshotRecorder.takeScreenshot(client.getFramebuffer())){im.writeTo(new File(name+".png"));}
+        catch(Exception e){check("Screenshot failed "+e.getClass().getSimpleName());}
     }
     private void tick(MinecraftClient mc){
-        if(!hidden){hidden=true;GLFW.glfwHideWindow(mc.getWindow().getHandle());start=System.currentTimeMillis();}
-        if(System.currentTimeMillis()-start>80000){write("Timeout at "+step);mc.scheduleStop();return;}
-        tick++;
-        if(tick%100==0)write("step "+step+" screen="+(mc.currentScreen==null?"HUD":mc.currentScreen.getClass().getSimpleName()));
-        if(step==0 && mc.currentScreen instanceof TitleScreen && mc.getOverlay()==null){
-            var server=new ServerInfo("EchoMusic local QA","127.0.0.1:25565",ServerInfo.ServerType.OTHER);
+        if(start==0){GLFW.glfwHideWindow(mc.getWindow().getHandle());start=System.currentTimeMillis();}
+        if(System.currentTimeMillis()-start>79000){check("Timed out at "+step);mc.scheduleStop();return;}
+        ticks++;
+        if(step==0&&mc.currentScreen instanceof TitleScreen&&mc.getOverlay()==null){
+            var server=new ServerInfo("EchoMusic QA","127.0.0.1:25565",ServerInfo.ServerType.OTHER);
             server.setResourcePackPolicy(ServerInfo.ResourcePackPolicy.ENABLED);
             ConnectScreen.connect(mc.currentScreen,mc,ServerAddress.parse(server.address),server,false,null);
-            step=1;tick=0;write("Connecting to local Paper");
+            next();
         }
         if(mc.player==null||mc.getNetworkHandler()==null)return;
-        if(mc.currentScreen instanceof PlayerScreen s)player=s;
-        var net=mc.getNetworkHandler();
-        if(step==1 && tick>140 && mc.getOverlay()==null){
-            net.sendChatCommand("music");step++;tick=0;
-        }else if(step==2 && mc.currentScreen instanceof PlayerScreen s){
-            player=s;m=s.m;m.audio.volume=0;
-            write("Native screen, connected="+m.connected);
-            write("Restored settings theme="+m.prefs.theme+" style="+m.prefs.style+" scale="+m.prefs.scale+" x="+m.prefs.x+" y="+m.prefs.y);
-            step++;tick=0;
-        }else if(step==3&&tick>34){
-            shot(mc,"home");click(480,43);step=20;tick=0;
-        }else if(step==20&&tick>12){
-            shot(mc,"appearance");click(752,270);click(846,321);click(723,361);click(770,401);click(845,444);
-            write("Settings "+m.screen+" theme="+m.prefs.theme+" style="+m.prefs.style+" scale="+m.prefs.scale+" opacity="+m.prefs.opacity+" animation="+m.prefs.motion);
-            step++;tick=0;
-        }else if(step==21&&tick>13){
-            shot(mc,"night");click(820,500);step++;tick=0;
-        }else if(step==22&&tick>10){
-            player.mouseClicked(294,116,0);player.mouseDragged(228,87,0,-66,-29);player.mouseReleased(228,87,0);
-            step++;tick=0;
-        }else if(step==23&&tick>10){
-            shot(mc,"position");player.keyPressed(GLFW.GLFW_KEY_ENTER,0,0);
-            write("position="+m.prefs.x+","+m.prefs.y);
-            step++;tick=0;
-        }else if(step==24&&tick>10){
-            click(909,46);write("closing="+(player.closing!=0));step++;tick=0;
-        }else if(step==25&&tick>14){
-            write("closed="+(mc.currentScreen==null));net.sendChatCommand("music login");step=4;tick=0;
-        }else if(step==4 && m.code!=null && tick>40){
-            write("In-game QR image decoded, "+m.code.getWidth()+" px");m.page("home");
-            click(345,43);step=30;tick=0;
-        }else if(step==30&&tick>12){
-            shot(mc,"playback");click(763,224);step++;tick=0;
-        }else if(step==31&&tick>12){
-            if(!m.solo){write("Personal mode was not selected: "+m.screen);mc.scheduleStop();return;}
-            PlayerModel.Song candidate=new PlayerModel.Song();
-            candidate.id="1384026889";
-            m.pick(candidate);step++;tick=0;
-        }else if(step==32&&(m.audio.playing||tick>230)){
-            write("Personal play="+m.audio.playing+" solo="+m.solo+" id="+(m.track==null?"":m.track.id())+" bitrate="+m.actualBitrate+" ms="+m.position()+" "+m.hint());
-            if(m.track==null){mc.scheduleStop();return;}
-            shot(mc,"personal");click(345,43);step++;tick=0;
-        }else if(step==33&&tick>15){
-            click(m.prefs.quality==0?670:513,373);step++;tick=0;
-        }else if(step==34&&tick>104){
-            write("Quality switched playing="+m.audio.playing+" quality="+m.prefs.quality+" bitrate="+m.actualBitrate+" ms="+m.position());
-            m.playPause();step++;tick=0;
-        }else if(step==35&&tick>18){
-            write("Personal pause="+m.audio.paused+" ms="+m.position());m.playPause();step++;tick=0;
-        }else if(step==36&&tick>22){
-            write("Personal resume="+m.audio.playing+" ms="+m.position());m.mode(false);step++;tick=0;
-        }else if(step==37&&tick>40){
-            write("Returned to shared solo="+m.solo+" id="+(m.track==null?"":m.track.id()));
-            if(net.getPlayerList().size()>1||m.track!=null){mc.scheduleStop();return;}
-            net.sendChatCommand("music play 1384026889");step=5;tick=0;
-        }else if(step==5 && tick>135){
-            write("Play: "+m.audio.playing+" cover="+(m.cover!=null)+" lines="+m.lines.size()+" ms="+m.position()+" status="+m.hint());
-            shot(mc,"player");net.sendChatCommand("music pause");step++;tick=0;
-        }else if(step==6 && tick>45){
-            write("Pause: "+m.audio.paused+" playing="+m.audio.playing+" ms="+m.position());net.sendChatCommand("music pause");step++;tick=0;
-        }else if(step==7 && tick>68){
-            write("Resume: "+m.audio.playing+" ms="+m.position()+" status="+m.hint());
-            mc.setScreen(null);step++;tick=0;
-        }else if(step==8 && tick>26){
-            shot(mc,"hud");net.sendChatCommand("music skip");step++;tick=0;
-        }else if(step==9 && tick>20){
-            write("Cleared: "+(m.track==null));mc.scheduleStop();step++;
+        if(mc.currentScreen instanceof PlayerScreen s)screen=s;
+        if(step==1&&ticks>110&&mc.getOverlay()==null){
+            mc.getNetworkHandler().sendChatCommand("music");next();
+        }else if(step==2&&screen!=null&&ticks>30){
+            model=screen.m;model.audio.volume=0;
+            check("Connected="+model.connected+" playlist="+model.library.available+" levels="+model.qualityLevels);
+            screenshot(mc,"home3");click(86,442);next();
+        }else if(step==3&&ticks>12){
+            click(908,131);click(870,230);click(748,183);
+            check("Settings theme="+model.prefs.theme+" mix="+model.prefs.lyricMix+" style="+model.prefs.style);
+            next();
+        }else if(step==4&&ticks>16){
+            screenshot(mc,"appearance3");click(611,418);next();
+        }else if(step==5&&ticks>12){
+            screen.mouseClicked(295,116,0);screen.mouseDragged(226,88,0,-69,-28);screen.mouseReleased(226,88,0);
+            screen.keyPressed(GLFW.GLFW_KEY_ENTER,0,0);
+            check("Lyric placement "+model.prefs.x+","+model.prefs.y);
+            click(85,219);next();
+        }else if(step==6&&ticks>18){
+            check("Library opens without exposing private results: "+model.screen+" rows="+model.library.mine.rows.size());
+            click(84,180);model.editQuery("周杰伦");next();
+        }else if(step==7&&(model.suggestions.size()>0||ticks>100)){
+            check("Keyword suggestions="+model.suggestions.size());
+            screenshot(mc,"search3");click(422,90);click(922,140);next();
+        }else if(step==8&&(model.library.search.loaded||!model.library.search.error.isEmpty()||ticks>240)){
+            check("Public playlist results="+model.library.search.rows.size()+" search="+model.library.searchPlaylists
+                +" pending="+(model.library.search.request!=0)+" error="+model.library.search.error);
+            if(!model.library.search.rows.isEmpty())click(918,236);
+            next();
+        }else if(step==9&&(model.library.tracks.loaded||!model.library.tracks.error.isEmpty()||ticks>240)){
+            check("Playlist tracks="+model.library.tracks.rows.size()+" error="+model.library.tracks.error);
+            if(model.screen.equals("playlist"))screenshot(mc,"playlist3");
+            click(77,484);next();
+        }else if(step==10&&(model.code!=null||ticks>280)){
+            check("QR received="+(model.code!=null)+" status="+model.loginStatus);
+            click(82,403);next();
+        }else if(step==11&&ticks>14){
+            screenshot(mc,"playback3");click(781,144);
+            if(!model.solo){check("Personal mode not selected");mc.scheduleStop();return;}
+            var song=new PlayerModel.Song();song.id="1384026889";model.pick(song);next();
+        }else if(step==12&&(model.audio.playing||ticks>240)){
+            check("Personal playback="+model.audio.playing+" quality="+model.qualityLabel()+" "+model.hint());
+            click(82,309);next();
+        }else if(step==13&&ticks>14){
+            screenshot(mc,"lyrics3");
+            click(976,37);check("Closing animation started="+(screen.closing!=0));
+            next();
+        }else if(step==14&&ticks>17){
+            check("Closed="+(mc.currentScreen==null));mc.scheduleStop();
         }
     }
 }

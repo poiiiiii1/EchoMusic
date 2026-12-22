@@ -8,27 +8,37 @@ import java.util.List;
 import static cn.echo.fabric.PlayerModel.*;
 
 final class Art {
-    static final int W=960,H=594;
-    static final int WHITE=0xffffff;
-    int INK,MUTE,ACCENT,BG,FIELD,CARD,TINT;
-    void palette(){int[] c=m.prefs.colors();INK=c[0];MUTE=c[1];ACCENT=c[2];BG=c[3];FIELD=c[4];CARD=c[5];TINT=m.prefs.dark()?c[9]:ACCENT;}
+    static final int W=1008,H=620;
+    static final int VOLUME_X=838,VOLUME_W=114,VOLUME_Y=569;
+    static final int PROGRESS_X=318,PROGRESS_W=371,PROGRESS_Y=585;
+    private static final int WHITE=0xffffff;
     private static final String FACE=face();
+    private final Map<Integer,Font> fonts=new HashMap<>();
+    private final PlayerModel m;
+    private Graphics2D g;
+    private int ink,muted,accent,surface,field,tint;
+    private int mouseX,mouseY;
+    private final List<Hit> hits=new ArrayList<>();
+    final List<Segment> segments=new ArrayList<>();
+    private static final class Hit {
+        final Rectangle box; final Runnable onClick;
+        Hit(Rectangle box,Runnable onClick){this.box=box;this.onClick=onClick;}
+    }
+    static final class Segment {
+        final String key;
+        final int x,y,w,h,color;
+        Segment(String key,int x,int y,int w,int h,int color){this.key=key;this.x=x;this.y=y;this.w=w;this.h=h;this.color=color;}
+    }
+    Art(PlayerModel m){this.m=m;palette();}
     private static String face(){
         for(String f:new String[]{"Microsoft YaHei UI","PingFang SC","Noto Sans CJK SC","WenQuanYi Micro Hei","Dialog"})
             if(new Font(f,Font.PLAIN,16).canDisplay('声'))return f;
         return "Dialog";
     }
-    final PlayerModel m;
-    final List<Hit> hits=new ArrayList<>();
-    static class Hit { final Rectangle bounds; final Runnable task; Hit(Rectangle r,Runnable t){bounds=r;task=t;} }
-    Graphics2D g;
-    int mx,my;
-    Art(PlayerModel model){m=model;palette();}
-    static String time(long v){
-        long seconds=(v/1000)%60;
-        return (v/60000)+":"+(seconds<10?"0":"")+seconds;
+    private void palette(){
+        int[] c=m.prefs.colors();
+        ink=c[0];muted=c[1];accent=c[2];surface=c[3];field=c[4];tint=m.prefs.dark()?c[9]:accent;
     }
-    static Color color(int rgb){return new Color(rgb);}
     private void start(BufferedImage im,int w,int h){
         g=im.createGraphics();
         g.setComposite(AlphaComposite.Clear);g.fillRect(0,0,im.getWidth(),im.getHeight());
@@ -39,364 +49,540 @@ final class Art {
         g.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS,RenderingHints.VALUE_FRACTIONALMETRICS_ON);
         g.setRenderingHint(RenderingHints.KEY_INTERPOLATION,RenderingHints.VALUE_INTERPOLATION_BILINEAR);
     }
-    private void rect(int x,int y,int w,int h,int r,Color c){
-        g.setColor(c);g.fillRoundRect(x,y,w,h,r*2,r*2);
+    private static Color color(int rgb){return new Color(rgb);}
+    private static Color alpha(int rgb,int opacity){return new Color(rgb|(opacity<<24),true);}
+    private void round(int x,int y,int w,int h,int radius,Color color){
+        g.setColor(color);g.fillRoundRect(x,y,w,h,2*radius,2*radius);
     }
-    private void fill(int x,int y,int w,int h,int r,int c){rect(x,y,w,h,r,color(c));}
-    private String fit(String s,int max){
-        if(s==null)return "";
+    private void fill(int x,int y,int w,int h,int radius,int rgb){round(x,y,w,h,radius,color(rgb));}
+    private void glass(int x,int y,int w,int h,int radius,int rgb,int opacity){
+        Shape shape=new RoundRectangle2D.Double(x+.5,y+.5,w-1,h-1,2*radius,2*radius);
+        g.setPaint(new GradientPaint(x,y,alpha(rgb,opacity),x+w/2f,y+h,alpha(rgb,Math.max(0,opacity-27))));
+        g.fill(shape);
+        g.setPaint(new GradientPaint(x,y,alpha(WHITE,m.prefs.dark()?70:220),x+w,y+h,alpha(WHITE,29)));
+        g.setStroke(new BasicStroke(1));
+        g.draw(shape);
+    }
+    private void haze(int x,int y,int radius,int rgb){
+        g.setPaint(new RadialGradientPaint(x,y,radius,new float[]{0,.52f,1},
+            new Color[]{alpha(rgb,65),alpha(rgb,25),alpha(rgb,0)}));
+        g.fillRect(x-radius,y-radius,radius*2,radius*2);
+    }
+    private String fit(String value,int max){
+        if(value==null)return "";
         FontMetrics fm=g.getFontMetrics();
-        if(fm.stringWidth(s)<=max)return s;
-        int lo=0,hi=s.length();
-        while(lo<hi){int n=(lo+hi+1)>>>1;if(fm.stringWidth(s.substring(0,n)+"…")<=max)lo=n;else hi=n-1;}
-        if(lo>0&&Character.isHighSurrogate(s.charAt(lo-1)))lo--;
-        return s.substring(0,lo)+"…";
+        if(fm.stringWidth(value)<=max)return value;
+        int end=value.length();
+        while(end>0&&fm.stringWidth(value.substring(0,end)+"…")>max)end=value.offsetByCodePoints(end,-1);
+        return value.substring(0,end)+"…";
     }
-    private void text(String s,int x,int y,int max,int size,int rgb,boolean bold,boolean center){
-        g.setFont(new Font(FACE,bold?Font.BOLD:Font.PLAIN,size));
-        g.setColor(color(rgb));
-        String t=fit(s,max);
-        g.drawString(t,x+(center?(max-g.getFontMetrics().stringWidth(t))/2:0),y);
+    private void text(String value,int x,int y,int width,int size,int rgb,boolean bold,boolean center){
+        int fontKey=size*2+(bold?1:0);
+        g.setFont(fonts.computeIfAbsent(fontKey,key->new Font(FACE,bold?Font.BOLD:Font.PLAIN,size)));
+        g.setColor(color(rgb));String s=fit(value,width);
+        g.drawString(s,center?x+(width-g.getFontMetrics().stringWidth(s))/2:x,y);
     }
-    private void label(String s,int x,int y,int max,int size,int c){text(s,x,y,max,size,c,false,false);}
-    private void center(String s,int x,int y,int w,int size,int c){text(s,x,y,w,size,c,true,true);}
-    private boolean hot(int x,int y,int w,int h){return mx>=x&&mx<x+w&&my>=y&&my<y+h;}
-    private void hit(int x,int y,int w,int h,Runnable task){hits.add(new Hit(new Rectangle(x,y,w,h),task));}
-    boolean click(int x,int y){
-        for(Hit h:hits)if(h.bounds.contains(x,y)){h.task.run();m.dirty++;return true;}
-        return false;
-    }
+    private void label(String s,int x,int y,int width,int size,int color){text(s,x,y,width,size,color,false,false);}
+    private void strong(String s,int x,int y,int width,int size,int color){text(s,x,y,width,size,color,true,false);}
+    private void center(String s,int x,int y,int width,int size,int color){text(s,x,y,width,size,color,true,true);}
+    private boolean over(int x,int y,int w,int h){return mouseX>=x&&mouseX<x+w&&mouseY>=y&&mouseY<y+h;}
+    private void hit(int x,int y,int w,int h,Runnable action){hits.add(new Hit(new Rectangle(x,y,w,h),action));}
     int hoverAt(int x,int y){
-        for(int i=0;i<hits.size();i++)if(hits.get(i).bounds.contains(x,y))return i;
+        for(int i=0;i<hits.size();i++)if(hits.get(i).box.contains(x,y))return i;
         return -1;
     }
-    private void button(int x,int y,int w,int h,String title,boolean primary,Runnable task){
-        boolean hover=hot(x,y,w,h);
-        fill(x,y,w,h,h/2,primary?(hover?color(ACCENT).darker().getRGB():ACCENT):(hover?FIELD:BG));
-        center(title,x+4,y+h/2+5,w-8,15,primary?WHITE:TINT);hit(x,y,w,h,task);
+    boolean click(int x,int y){
+        int i=hoverAt(x,y);
+        if(i<0)return false;
+        hits.get(i).onClick.run();m.dirty++;
+        return true;
     }
-    private void wave(int x,int y,int c){
-        int[] bars={10,21,28,16,10};for(int i=0;i<5;i++)fill(x+6*i,y-bars[i]/2,4,bars[i],2,c);
+    private void button(int x,int y,int w,int h,String title,boolean primary,Runnable action){
+        if(primary)fill(x,y,w,h,12,over(x,y,w,h)?color(accent).darker().getRGB():accent);
+        else round(x,y,w,h,12,alpha(over(x,y,w,h)?field:surface,over(x,y,w,h)?242:151));
+        center(title,x+5,y+(h+9)/2,w-10,14,primary?WHITE:ink);
+        hit(x,y,w,h,action);
     }
-    private static GradientPaint grad(int x,int y,int w,int h,int a,int b){
-        return new GradientPaint(x,y,color(a),x+w,y+h,color(b));
-    }
-    private void glass(int x,int y,int w,int h,int radius,int rgb){
-        boolean dark=m.prefs.dark();
-        RoundRectangle2D pane=new RoundRectangle2D.Double(x+.5,y+.5,w-1,h-1,radius*2,radius*2);
-        g.setPaint(new GradientPaint(x,y,new Color(rgb|((dark?195:165)<<24),true),
-            x+w/3f,y+h,new Color(rgb|((dark?146:110)<<24),true)));
-        g.fill(pane);
-        g.setStroke(new BasicStroke(1.15f));
-        g.setPaint(new GradientPaint(x,y,new Color(255,255,255,dark?85:225),
-            x+w/2f,y+h,new Color(255,255,255,dark?17:65)));
-        g.draw(pane);
-    }
-    private void glow(int cx,int cy,int radius,int rgb){
-        g.setPaint(new RadialGradientPaint(cx,cy,radius,new float[]{0,.48f,1},
-            new Color[]{new Color(rgb|0x55000000,true),new Color(rgb|0x22000000,true),new Color(rgb,true)}));
-        g.fillRect(cx-radius,cy-radius,2*radius,2*radius);
-    }
-    void menu(BufferedImage im,int x,int y){
-        palette();int[] colors=m.prefs.colors();
-        mx=x;my=y;hits.clear();start(im,W,H);
-        Shape clip=g.getClip();
-        g.clip(new RoundRectangle2D.Float(0,0,W,H,62,62));
-        g.setPaint(new LinearGradientPaint(0,0,W,H,new float[]{0,.46f,1},
-            new Color[]{new Color(colors[6]|0xef000000,true),new Color(colors[7]|0xe1000000,true),new Color(colors[8]|0xee000000,true)}));
-        g.fillRect(0,0,W,H);
-        glow(120,132,385,colors[9]);
-        glow(825,472,390,ACCENT);
-        g.setClip(clip);
-        g.setColor(new Color(255,255,255,m.prefs.dark()?72:200));
-        g.draw(new RoundRectangle2D.Float(.5f,.5f,W-1,H-1,62,62));
-        g.setPaint(grad(31,23,38,38,colors[9],ACCENT));g.fillRoundRect(30,22,42,42,25,25);
-        wave(37,43,WHITE);
-        text("回声",84,51,76,24,INK,true,false);
-        fill(154,39,8,8,4,m.connected?0x25ba89:0xb1a7be);
-        label(m.connected?(m.solo?"耳机模式":"全服同步"):"连接中",171,49,100,15,MUTE);
-        button(286,24,129,38,"播放设置",m.screen.equals("playback"),()->m.page(m.screen.equals("playback")?"home":"playback"));
-        button(425,24,139,38,"外观与位置",m.screen.equals("settings"),()->m.page(m.screen.equals("settings")?"home":"settings"));
-        button(574,24,114,38,m.lyrics==0?"开启歌词":Settings.STYLES[m.prefs.style]+"歌词",false,()->m.lyrics(""));
-        String account=m.logged?((m.nick.isEmpty()?"已登录":m.nick)+" · "+(m.tier.isEmpty()?"查询中":m.tier)):"扫码登录";
-        button(699,24,176,38,account,m.logged,()->m.page("login"));
-        hit(890,24,42,38,()->m.page("close"));fill(893,24,38,38,19,hot(890,24,42,38)?FIELD:BG);
-        g.setStroke(new BasicStroke(2.1f,BasicStroke.CAP_ROUND,BasicStroke.JOIN_ROUND));g.setColor(color(MUTE));
-        g.drawLine(906,37,918,49);g.drawLine(906,49,918,37);
-        deck();
-        glass(410,86,522,482,27,CARD);
-        if(m.screen.equals("settings"))settings();
-        else if(m.screen.equals("playback"))playback();
-        else if(m.screen.equals("login"))account();
-        else{
-            fill(432,105,478,43,22,FIELD);
-            String[] keys=m.solo?new String[]{"home","search"}:new String[]{"home","queue","search"};
-            String[] labels=m.solo?new String[]{"歌词","搜索歌曲"}:new String[]{"歌词","待播  "+m.queue.size(),"搜索点歌"};
-            int cell=472/keys.length;
-            for(int i=0;i<keys.length;i++){
-                String key=keys[i];int left=436+i*cell;
-                boolean on=m.screen.equals(key);
-                if(on||hot(left,108,cell-1,37))fill(left,108,cell-1,37,19,on?BG:CARD);
-                center(labels[i],left,133,cell-1,16,on?INK:MUTE);hit(left,108,cell-1,37,()->m.page(key));
+    private void switcher(String key,int x,int y,int w,int h,String[] options,int active,java.util.function.IntConsumer change){
+        round(x,y,w,h,12,alpha(field,208));
+        int inner=w-8;
+        for(int i=0;i<options.length;i++){
+            final int option=i;
+            int left=x+4+i*inner/options.length, width=(i+1)*inner/options.length-i*inner/options.length;
+            if(over(left,y+3,width,h-6)&&i!=active)round(left,y+3,width,h-6,8,alpha(surface,167));
+            center(options[i],left+3,y+(h+9)/2,width-6,14,i==active?tint:muted);
+            hit(left,y+3,width,h-6,()->change.accept(option));
+            if(i==active){
+                int rgb=accent|(m.prefs.dark()?0x52000000:0x34000000);
+                segments.add(new Segment(key,left,y+3,width,h-6,rgb));
             }
-            if(m.screen.equals("home"))words();
-            else list();
         }
-        if(now()<m.noticeUntil&&!m.screen.equals("settings")){
-            rect(433,517,475,36,16,new Color(33,29,54,240));
-            center(m.note,443,541,455,15,WHITE);
+    }
+    void menu(BufferedImage image,int x,int y){
+        palette();mouseX=x;mouseY=y;hits.clear();segments.clear();start(image,W,H);
+        int[] c=m.prefs.colors();
+        Shape clip=g.getClip();
+        g.clip(new RoundRectangle2D.Float(0,0,W,H,44,44));
+        g.setPaint(new LinearGradientPaint(0,0,W,H,new float[]{0,.53f,1},
+            new Color[]{alpha(c[6],245),alpha(c[7],231),alpha(c[8],245)}));
+        g.fillRect(0,0,W,H);
+        haze(773,148,440,accent);
+        haze(108,582,370,c[9]);
+        g.setClip(clip);
+        g.setColor(alpha(WHITE,m.prefs.dark()?79:221));
+        g.draw(new RoundRectangle2D.Double(.5,.5,W-1,H-1,44,44));
+        sidebar();
+        if(m.screen.equals("playlist"))button(222,21,72,29,"返回",false,m::back);
+        String heading=heading();
+        int titleX=m.screen.equals("playlist")?309:224;
+        strong(heading,titleX,47,930-titleX,29,ink);
+        button(945,20,38,34,"×",false,()->{});
+        switch(m.screen){
+            case "login": account();break;
+            case "settings": settings();break;
+            case "playback": playback();break;
+            case "lyrics": lyricsPage();break;
+            case "queue": songPage(m.queue,false,false);break;
+            case "history": songPage(m.history,false,true);break;
+            case "library": library();break;
+            case "playlist": playlist();break;
+            case "search": search();break;
+            default: home();
+        }
+        footer();
+        if(now()<m.noticeUntil){
+            round(553,477,421,32,11,alpha(m.prefs.dark()?0x0b1826:0x202843,238));
+            center(m.note,562,498,400,13,WHITE);
         }
         g.dispose();
     }
-    private void deck(){
-        for(int i=15;i>0;i--)rect(63-i/2,96+i,294+i,294,28,new Color(78,52,141,4));
-        Shape clip=g.getClip();g.setClip(new RoundRectangle2D.Double(62,86,296,296,52,52));
-        if(m.cover!=null)g.drawImage(m.cover,62,86,296,296,null);
+    private String heading(){
+        switch(m.screen){
+            case "search":return "搜索";
+            case "queue":return "全服队列";
+            case "library":return "我的歌单";
+            case "playlist":return m.library.selected==null?"歌单":m.library.selected.name;
+            case "history":return "最近播放";
+            case "settings":return "外观与歌词";
+            case "playback":return "播放设置";
+            case "lyrics":return "歌词";
+            case "login":return "网易云音乐账号";
+            default:return "正在播放";
+        }
+    }
+    private void sidebar(){
+        glass(19,19,180,496,17,surface,m.prefs.dark()?126:154);
+        fill(35,37,32,32,9,accent);wave(42,53,WHITE,2);
+        strong("回声",78,62,85,24,ink);
+        fill(37,90,7,7,4,m.connected?0x25b686:0x9e8e9e);
+        label(m.connected?(m.solo?"耳机模式":"全服同步"):"连接中",51,98,129,13,muted);
+        nav("home","正在播放",118);
+        nav("search","搜索",160);
+        nav("library","我的歌单",202);
+        nav("queue","全服队列",244);
+        nav("lyrics","歌词",286);
+        nav("history","最近播放",328);
+        fill(35,374,145,1,0,field);
+        nav("playback","播放设置",386);
+        nav("settings","外观与歌词",424);
+        String title=m.logged?(m.nick.isEmpty()?"已登录":m.nick):"扫码登录";
+        nav("login",title,464);
+        if(m.logged&&!m.tier.isEmpty())strong(m.tier,130,487,49,11,memberColor());
+    }
+    private void nav(String key,String title,int y){
+        boolean active=key.equals(m.screen)||(key.equals(m.library.from)&&m.screen.equals("playlist"));
+        if(active||over(29,y,158,36)){
+            round(29,y,158,36,9,alpha(field,active?230:172));
+            if(active)fill(30,y+8,3,20,2,tint);
+        }
+        icon(key,41,y+10,active?tint:muted);
+        int room=key.equals("login")&&m.logged?69:116;
+        strong(title,68,y+24,room,14,active?tint:ink);
+        hit(29,y,158,36,()->m.page(key));
+    }
+    private void icon(String key,int x,int y,int rgb){
+        g.setColor(color(rgb));
+        g.setStroke(new BasicStroke(1.55f,BasicStroke.CAP_ROUND,BasicStroke.JOIN_ROUND));
+        switch(key){
+            case "home":
+                g.drawOval(x,y,15,15);g.drawOval(x+6,y+6,3,3);break;
+            case "search":
+                g.drawOval(x+1,y+1,10,10);g.drawLine(x+10,y+10,x+15,y+15);break;
+            case "library":
+                g.drawRoundRect(x+1,y+3,14,11,3,3);g.drawLine(x+4,y,x+12,y);g.drawLine(x+5,y+7,x+11,y+7);
+                g.drawLine(x+5,y+10,x+10,y+10);break;
+            case "queue":
+            case "lyrics":
+                for(int row=0;row<3;row++){
+                    int left=key.equals("queue")?4:1,top=y+2+row*5;
+                    g.drawLine(x+left,top,x+14-row,top);
+                    if(left==4)g.fillOval(x,top-1,2,2);
+                }
+                break;
+            case "history":
+                g.drawOval(x,y,15,15);g.drawLine(x+7,y+4,x+7,y+8);g.drawLine(x+7,y+8,x+11,y+9);break;
+            case "playback":
+            case "settings":
+                for(int row=0;row<3;row++){
+                    int top=y+2+row*5,handle=x+(row==1?10:5);
+                    g.drawLine(x,top,x+15,top);g.fillOval(handle-2,top-2,5,5);
+                }
+                break;
+            default:
+                g.drawOval(x+5,y,6,6);g.drawArc(x+1,y+7,14,11,0,180);
+        }
+    }
+    private int memberColor(){
+        if("SVIP".equals(m.tier))return m.prefs.dark()?0xffd384:0x854712;
+        if("VIP".equals(m.tier))return m.prefs.dark()?0xe3beff:0x6239a5;
+        return muted;
+    }
+    private void wave(int x,int mid,int rgb,int spacing){
+        int[] bars={5,11,15,9,5};
+        for(int i=0;i<bars.length;i++)fill(x+i*(2+spacing),mid-bars[i]/2,2,bars[i],1,rgb);
+    }
+    private void cover(int x,int y,int size,int radius){
+        Shape clip=g.getClip();
+        g.clip(new RoundRectangle2D.Float(x,y,size,size,radius*2,radius*2));
+        if(m.cover!=null)g.drawImage(m.cover,x,y,size,size,null);
         else{
-            g.setPaint(new LinearGradientPaint(0,86,65,373,new float[]{0,.43f,.74f,1},new Color[]{color(0x443798),color(0xaf9eee),color(0xffb4b6),color(0x7355c0)}));
-            g.fillRect(62,86,296,296);
-            for(int i=0;i<40;i++)fill(64+((i*83)%289),93+((i*67)%122),i%5==0?3:1,2,1,0xfff4f0);
-            for(int k=0;k<3;k++){g.setColor(new Color(255,255,255,73));g.drawOval(136-k*7,155-k*7,148+k*14,148+k*14);}
-            fill(151,168,118,118,59,0xfff7d6);
-            for(int i=0;i<4;i++){
-                g.setColor(color(new int[]{0xc78aba,0x936dbc,0x5d4ba1,0x31286a}[i]));
-                int a=216+i*24;
-                g.fillPolygon(new int[]{60,130,182,228,311,360,360,60},new int[]{a,a+20,a+47,a+43,a+20,a-10,384,384},8);
+            g.setPaint(new GradientPaint(x,y,color(m.prefs.colors()[9]),x+size,y+size,color(accent)));
+            g.fillRect(x,y,size,size);
+            int midX=x+size/2,midY=y+size/2;
+            for(int i=0;i<3;i++){
+                int r=size/4+i*size/15;
+                g.setColor(alpha(WHITE,85-i*18));g.drawOval(midX-r,midY-r,r*2,r*2);
             }
-            g.setPaint(grad(0,280,0,102,0xffb9bc,0x4c3f99));
-            g.fillPolygon(new int[]{61,360,268,282,183,194},new int[]{281,281,303,327,384,324},6);
-            for(int i=0;i<7;i++)rect(157+i*6,281+i*5,104-i*11,2,1,new Color(255,255,244,140));
+            int r=Math.max(3,size/11);
+            fill(midX-r,midY-r,2*r,2*r,r,WHITE);
         }
         g.setClip(clip);
-        Song t=m.track;
-        text(t==null?(m.solo?"我的耳机":"一起听音乐"):t.name(),40,418,340,25,INK,true,false);
-        label(t==null?"从一首喜欢的歌开始":t.artist(),40,443,245,16,MUTE);
-        if(m.actualBitrate>0)center(Math.round(m.actualBitrate/1000f)+" kbps",296,443,85,13,TINT);
-        fill(40,460,340,5,3,m.prefs.dark()?0x585569:0xd2cbe9);
-        if(t!=null)fill(40,460,(int)(340*m.position()/Math.max(1,t.ms())),5,3,ACCENT);
-        label(time(m.position()),40,483,55,12,MUTE);label(time(t==null?0:t.ms()),342,483,54,12,MUTE);
-        boolean play=t==null||m.audio.paused||m.muted||!m.audio.playing;
-        fill(181,480,58,58,29,hot(181,480,58,58)||m.prefs.dark()?ACCENT:INK);
+    }
+    private void home(){
+        glass(219,71,767,235,18,surface,m.prefs.dark()?136:160);
+        cover(243,96,184,15);
+        boolean playing=m.track!=null;
+        String subtitle=m.solo?"耳机模式":"全服同步";
+        fill(453,100,84,26,8,field);center(subtitle,455,118,80,13,tint);
+        strong(playing?m.track.name():"挑一首歌开始",453,171,501,35,ink);
+        label(playing?m.track.artist():"支持歌曲、公开歌单和自己的网易云歌单",454,206,504,17,muted);
+        label(playing?credit():"",454,238,500,15,tint);
+        button(454,251,132,33,"搜索音乐",true,()->m.page("search"));
+        button(599,251,122,33,"我的歌单",false,()->m.page("library"));
+        glass(219,320,767,194,18,surface,m.prefs.dark()?112:138);
+        strong("歌词",243,350,250,17,ink);
+        button(864,332,99,29,"查看全部",false,()->m.page("lyrics"));
+        lyricBlock(247,371,709,127,1);
+    }
+    private String credit(){
+        return m.solo?"私人播放":m.track.by()!=null&&!m.track.by().isEmpty()?"点歌人  "+m.track.by():"全服队列";
+    }
+    private void footer(){
+        glass(19,527,970,73,16,surface,m.prefs.dark()?200:221);
+        cover(34,540,45,9);
+        String title=m.track==null?"回声播放器":m.track.name();
+        strong(title,92,558,209,17,ink);
+        label(m.track==null?m.hint():m.track.artist()+"  ·  "+credit(),92,580,209,12,muted);
+        button(325,537,85,33,m.solo?"最近播放":m.muted?"恢复收听":"本机静音",false,
+            m.solo?()->m.page("history"):m::toggleSound);
+        boolean paused=m.track==null||m.audio.paused||m.muted||!m.audio.playing;
+        fill(480,531,43,43,21,over(480,531,43,43)?color(accent).darker().getRGB():accent);
         g.setColor(Color.WHITE);
-        if(play)g.fillPolygon(new int[]{203,203,224},new int[]{496,522,509},3);
-        else{fill(201,498,6,22,3,WHITE);fill(213,498,6,22,3,WHITE);}
-        hit(181,480,58,58,m::playPause);
-        if(m.solo){
-            button(41,491,108,36,"回到全服",false,()->m.mode(false));
-            button(271,491,108,36,"选歌",false,()->m.page("search"));
-        }else{
-            button(41,491,108,36,m.muted?"恢复收听":"本机静音",false,m::toggleSound);
-            button(271,491,108,36,m.owner()?"下一首":"投票切歌",false,()->{if(t!=null)m.action("skip",t.id());});
-        }
-        label("音量",40,560,43,14,MUTE);
-        fill(81,551,202,6,3,m.prefs.dark()?0x585569:0xd4cfea);int n=(int)(m.audio.volume*202);
-        fill(81,551,n,6,3,ACCENT);fill(74+n,547,14,14,7,ACCENT);
-        hit(75,540,216,28,()->volume(mx));
-        button(301,539,81,30,m.solo?"重连":"重同步",false,m::requestAudio);
+        if(paused)g.fillPolygon(new int[]{495,495,511},new int[]{543,562,552},3);
+        else{fill(494,544,5,16,2,WHITE);fill(504,544,5,16,2,WHITE);}
+        hit(480,531,43,43,m::playPause);
+        button(590,537,96,33,m.solo?"搜索选歌":m.owner()?"下一首":"投票切歌",false,
+            m.solo?()->m.page("search"):m::skip);
+        fill(PROGRESS_X,PROGRESS_Y,PROGRESS_W,3,1,field);
+        label(time(m.position())+" / "+time(m.track==null?0:m.track.ms()),705,591,106,11,muted);
+        String quality=m.qualityLabel();
+        if(!quality.isEmpty())label(quality,717,557,105,12,tint);
+        label("音量 "+m.prefs.volume+"%",838,555,121,12,muted);
+        fill(VOLUME_X,VOLUME_Y,VOLUME_W,4,2,field);
+        int n=Math.round(m.audio.volume*VOLUME_W);
+        fill(VOLUME_X,VOLUME_Y,n,4,2,accent);
+        fill(VOLUME_X+n-5,VOLUME_Y-3,10,10,5,tint);
+        hit(VOLUME_X-6,VOLUME_Y-9,VOLUME_W+12,23,()->volume(mouseX));
     }
-    void volume(int x){m.audio.volume=Math.max(0f,Math.min(1f,(x-81)/202f));m.dirty++;}
-    private void account(){
-        center(m.logged?"我的网易云音乐":"网易云音乐",430,138,480,24,INK);
-        if(m.logged){
-            fill(619,190,104,104,52,FIELD);wave(657,242,ACCENT);
-            center(m.nick.isEmpty()?"账号已连接":m.nick,435,340,470,25,INK);
-            center(m.tier.isEmpty()?"正在查询会员权益":m.tier,435,377,470,21,TINT);
-            button(492,417,166,44,"刷新会员状态",true,m::member);
-            button(679,417,166,44,"退出登录",false,m::logout);
-        }else{
-            fill(555,157,232,232,22,WHITE);
-            if(m.code!=null){
-                g.setRenderingHint(RenderingHints.KEY_INTERPOLATION,RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
-                g.drawImage(m.code,563,165,216,216,null);
-                g.setRenderingHint(RenderingHints.KEY_INTERPOLATION,RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-            }else wave(657,274,ACCENT);
-            center(m.loginStatus,431,415,480,17,INK);
-            button(580,431,182,40,"刷新二维码",true,m::qr);
-        }
-        center("登录由本服临时托管，仅在信任服主时扫码。离服即清除。",423,503,495,14,MUTE);
-        button(602,516,138,36,"返回播放器",false,()->m.page("home"));
+    private static String time(long value){
+        long seconds=value/1000;
+        return seconds/60+":"+(seconds%60<10?"0":"")+seconds%60;
     }
-    double shift(int idx){
-        if(idx<0)return 0;
-        double f=Settings.unit((m.position()+60-m.lines.get(idx).at())/470d);
-        return Math.pow(1-f,3);
+    void volume(int x){
+        m.prefs.volume=(int)Math.round(100*Settings.unit((x-VOLUME_X)/(double)VOLUME_W));
+        m.audio.volume=m.prefs.volume/100f;m.dirty++;
     }
-    private void words(){
-        int idx=m.index();
-        Shape clip=g.getClip();g.clipRect(427,166,488,310);
-        if(m.lines.isEmpty()){
-            wave(657,287,ACCENT);
-            center(m.track==null?"等待第一首歌":"暂无滚动歌词",440,343,463,24,INK);
-        }else for(int j=Math.max(0,idx-3);j<=Math.min(idx+3,m.lines.size()-1);j++){
-            double k=j-idx+shift(idx);
-            int y=(int)(330+k*56),sz=j==idx?25:19;
-            int rgb=j==idx?INK:Math.abs(k)>2.15?(m.prefs.dark()?0x73778d:0xbab3c7):MUTE;
-            text(m.lines.get(j).text(),445,y,448,sz,rgb,j==idx,false);
+    private void search(){
+        switcher("search",223,71,271,35,new String[]{"歌曲","公开歌单"},m.library.searchPlaylists?1:0,i->m.searchType(i==1));
+        fill(223,120,640,40,11,surface);
+        String hint=m.library.searchPlaylists?"输入公开歌单名称":"输入歌名或歌手";
+        label(m.query.isEmpty()?hint:m.query,240,146,606,16,m.query.isEmpty()?muted:ink);
+        button(877,120,103,40,"搜索",true,m::search);
+        List<String> hints=m.suggestions;
+        int chipX=224;
+        for(String keyword:hints){
+            int width=Math.min(164,38+keyword.codePointCount(0,keyword.length())*13);
+            if(chipX+width>983)break;
+            button(chipX,171,width,29,keyword,false,()->m.useSuggestion(keyword));
+            chipX+=width+8;
         }
-        g.setClip(clip);
-        fill(435,487,470,1,0,FIELD);
-        label(m.hint(),439,531,324,15,MUTE);
-        button(769,502,139,42,m.solo?"选歌":"＋  点歌",true,()->m.page("search"));
+        if(m.library.searchPlaylists){
+            playlistRows(m.library.search,216);
+            pageBar(m.library.search);
+        }else songs(m.results,212,6,"输入关键词搜索歌曲",m.pending,false,false);
     }
-    private void list(){
-        boolean search=m.screen.equals("search");
-        List<Song> rows=search?m.results:m.queue;
-        int top=search?226:162,limit=search?5:6;
-        if(search){
-            fill(435,164,355,44,13,FIELD);
-            label(m.query.isEmpty()?"输入歌名或歌手，支持粘贴":m.query+((now()/500)%2==0?"│":""),451,192,323,16,m.query.isEmpty()?MUTE:INK);
-            button(801,164,107,44,"搜索",true,m::search);
-        }
-        if(rows.isEmpty())center(m.pending&&search?"正在搜索…":search?"输入关键词后按回车":"队列还是空的",431,360,478,18,MUTE);
-        m.scroll=Math.min(Math.max(0,m.scroll),Math.max(0,rows.size()-limit));
-        for(int i=m.scroll;i<Math.min(m.scroll+limit,rows.size());i++){
-            Song t=rows.get(i);int y=top+(i-m.scroll)*63;
-            if(hot(432,y,475,60))fill(432,y,475,60,12,BG);
-            fill(440,y+9,41,41,12,FIELD);center(String.valueOf(i+1),440,y+35,41,16,TINT);
-            text(t.name(),497,y+24,298,17,INK,true,false);
-            String fee=t.fee()==1?"VIP  ·  ":t.fee()==4?"付费  ·  ":"";
-            label(fee+t.artist()+"  ·  "+time(t.ms())+(search?"":"  ·  "+t.by()),497,y+46,306,13,MUTE);
-            if(search||m.admin||m.me.equals(t.owner()))button(815,y+12,86,36,search?(m.solo?"播放":"点歌"):"撤回",search,
-                ()->{if(search)m.pick(t);else m.action("remove",t.id());});
-        }
-        if(rows.size()>limit)fill(914,top+(limit*63-36)*m.scroll/(rows.size()-limit),4,36,2,MUTE);
-    }
-
-    private void playback(){
-        text("播放设置",435,134,340,24,INK,true,false);
-        button(801,102,106,36,"完成",true,()->m.page("home"));
-        if(!m.playback){
-            label("当前服务端需更新后才能使用耳机和音质设置。",435,190,470,17,MUTE);
+    private void library(){
+        if(!m.library.available){empty("服务器需更新后才能读取歌单",250);return;}
+        if(!m.logged){
+            empty("登录后查看你创建和收藏的网易云歌单",242);
+            button(527,275,147,38,"扫码登录",true,()->m.page("login"));
             return;
         }
-        glass(433,159,474,131,18,BG);
-        text("收听模式",452,190,210,17,INK,true,false);
-        button(452,207,204,38,"全服同步",!m.solo,()->m.mode(false));
-        button(669,207,219,38,"耳机模式",m.solo,()->m.mode(true));
-        label(m.solo?"自己选歌和暂停，其他玩家继续收听全服队列。":"跟随服务器的歌曲、暂停状态和进度。",452,270,436,15,MUTE);
-        glass(433,303,474,193,18,BG);
-        text("音质",452,334,220,17,INK,true,false);
-        for(int i=0;i<Settings.BITRATES.length;i++){
-            final int level=i;
-            button(452+i*146,352,136,40,(Settings.BITRATES[i]/1000)+" kbps",m.prefs.quality==i,()->m.quality(level));
-        }
-        String current=m.actualBitrate>0?"当前音源 "+Math.round(m.actualBitrate/1000f)+" kbps":"开始播放后显示实际码率";
-        if(m.qualityDue!=0||m.streamSeq!=0||m.soloSeq!=0)current="正在请求音源…";
-        label(current,452,440,434,17,INK);
-        label("可用音质取决于歌曲和你的账号权益。",452,469,436,14,MUTE);
+        label("你创建和收藏的歌单",225,85,415,15,muted);
+        button(865,66,112,30,"刷新",false,()->m.browsePage(m.library.mine.offset));
+        playlistRows(m.library.mine,110);
+        pageBar(m.library.mine);
     }
-
-    private BufferedImage sample;
+    private void playlist(){
+        Library.Playlist list=m.library.selected;
+        if(list==null){empty("返回搜索或我的歌单打开一份歌单",260);return;}
+        label(list.count+" 首歌曲"+(list.owner==null||list.owner.isEmpty()?"":"  ·  "+list.owner),225,85,700,15,muted);
+        Library.Page<Song> page=m.library.tracks;
+        if(!page.error.isEmpty())empty(page.error,250);
+        else songs(page.rows,113,7,"歌单没有可显示的歌曲",page.request!=0,false,false);
+        pageBar(page);
+    }
+    private void playlistRows(Library.Page<Library.Playlist> page,int top){
+        List<Library.Playlist> rows=page.rows;
+        if(!page.error.isEmpty()){empty(page.error,top+110);return;}
+        if(rows.isEmpty()){empty(page.request!=0?"正在读取歌单…":page.loaded?"没有找到歌单":"搜索公开歌单名称",top+109);return;}
+        int count=top>150?5:7;
+        int start=scroll(rows.size(),count);
+        for(int i=start;i<Math.min(start+count,rows.size());i++){
+            Library.Playlist list=rows.get(i);int y=top+(i-start)*49;
+            row(y);
+            fill(230,y+6,33,33,8,field);icon("library",239,y+14,tint);
+            strong(list.name,276,y+20,532,16,ink);
+            label(list.count+" 首"+(list.owner==null||list.owner.isEmpty()?"":"  ·  "+list.owner),277,y+38,518,12,muted);
+            button(866,y+7,103,31,"打开",false,()->m.openPlaylist(list));
+        }
+    }
+    private void pageBar(Library.Page<?> page){
+        int offset=page.offset;
+        if(offset>0)button(229,475,93,31,"上一页",false,()->m.browsePage(Math.max(0,offset-Library.PAGE_SIZE)));
+        if(page.loaded)center("第 "+(offset/Library.PAGE_SIZE+1)+" 页",537,497,128,13,muted);
+        if(page.more)button(876,475,93,31,"下一页",false,()->m.browsePage(offset+Library.PAGE_SIZE));
+        if(!page.error.isEmpty())button(681,475,92,31,"重试",false,()->m.browsePage(offset));
+    }
+    private void songPage(List<Song> rows,boolean queued,boolean recent){
+        boolean isQueue=queued||m.screen.equals("queue");
+        label(isQueue?"全服正在等待 "+rows.size()+" 首":"仅保存在本次连接",224,84,600,15,muted);
+        if(recent&&!rows.isEmpty())button(860,66,119,31,"清除记录",false,()->{m.history.clear();m.scroll=0;});
+        songs(rows,111,8,isQueue?"全服队列为空":"还没有播放记录",false,isQueue,recent);
+    }
+    private void songs(List<Song> rows,int top,int count,String empty,boolean loading,boolean queued,boolean recent){
+        if(rows.isEmpty()){empty(loading?"正在读取歌曲…":empty,Math.min(337,top+110));return;}
+        int start=scroll(rows.size(),count);
+        for(int i=start;i<Math.min(start+count,rows.size());i++){
+            Song song=rows.get(i);int y=top+(i-start)*46;
+            row(y);
+            label(String.valueOf(i+1),236,y+29,33,14,muted);
+            strong(song.name(),272,y+19,526,15,ink);
+            String detail=song.artist()+"  ·  "+time(song.ms());
+            if(queued&&song.by()!=null)detail+="  ·  点歌人 "+song.by();
+            label(detail,273,y+37,540,12,muted);
+            if(!queued)button(870,y+5,101,32,m.solo?"播放":"点歌",false,()->m.pick(song));
+            else if(m.admin||m.me.equals(song.owner()))button(870,y+5,101,32,"撤回",false,()->m.action("remove",song.id()));
+        }
+        if(rows.size()>count){
+            int track=count*46-28,t=track*start/(rows.size()-count);
+            fill(981,top+t,3,28,2,muted);
+        }
+    }
+    private int scroll(int size,int capacity){
+        m.scroll=Math.max(0,Math.min(m.scroll,Math.max(0,size-capacity)));
+        return m.scroll;
+    }
+    private void row(int y){
+        if(over(221,y,755,44))round(221,y,755,44,9,alpha(surface,174));
+        else fill(224,y+43,749,1,0,field);
+    }
+    private void empty(String caption,int y){
+        center(caption,228,y,742,17,muted);
+    }
+    private void lyricsPage(){
+        switcher("lyrics",222,69,575,35,Settings.MIX,m.prefs.lyricMix,this::mix);
+        button(814,69,165,35,m.prefs.visible?"隐藏屏幕歌词":"显示屏幕歌词",false,()->m.lyrics(""));
+        glass(220,118,766,396,17,surface,m.prefs.dark()?143:167);
+        lyricBlock(243,144,718,341,3);
+    }
+    private void lyricBlock(int x,int y,int w,int h,int neighbors){
+        List<Lyric> rows=m.displayedLines();
+        int idx=m.index(),lineH=neighbors==1?48:50;
+        if(rows.isEmpty()){
+            center(m.track==null?"播放歌曲后显示歌词":m.prefs.lyricMix==1?"这首歌没有翻译歌词":"这首歌没有可显示的歌词",x,y+h/2+6,w,17,muted);
+            return;
+        }
+        Shape clip=g.getClip();g.clipRect(x,y,w,h);
+        int mid=y+h/2;
+        for(int i=Math.max(0,idx-neighbors-1);i<=Math.min(rows.size()-1,idx+neighbors+1);i++){
+            Lyric row=rows.get(i);double delta=i-idx+shift(idx);
+            int at=mid+(int)Math.round(delta*lineH);
+            String pair=m.paired(row);
+            boolean active=i==idx;
+            center(row.text(),x,at-(pair.isEmpty()?0:7),w,active?23:16,active?ink:muted);
+            if(!pair.isEmpty())labelCentered(pair,x,at+14,w,active?15:13,active?tint:muted);
+        }
+        g.setClip(clip);
+    }
+    private void labelCentered(String s,int x,int y,int w,int size,int color){text(s,x,y,w,size,color,false,true);}
+    double shift(int idx){
+        List<Lyric> rows=m.displayedLines();
+        if(idx<=0||idx>=rows.size())return 0;
+        double f=Settings.unit((m.position()+60-rows.get(idx).at())/450d);
+        return Math.pow(1-f,3);
+    }
+    private void mix(int i){m.prefs.lyricMix=i;m.saveSettings();}
     private void settings(){
         Settings p=m.prefs;
-        text("外观与位置",435,129,213,22,INK,true,false);
-        button(694,101,99,36,"恢复默认",false,()->{m.prefs=new Settings();m.prefs.quality=p.quality;m.saveSettings();});
-        button(803,101,102,36,"完成",true,()->{m.saveSettings();m.page("home");});
-        // Use the same renderer as the HUD, so the preview follows live lyrics and colours.
-        g.setPaint(grad(435,143,466,94,0x6d7893,0x393856));
-        g.fillRoundRect(435,145,472,95,32,32);
-        int pw=(int)Math.round(Math.min(452,365*p.scale/100.0)), ph=pw*p.height()/620;
-        if(sample==null||sample.getHeight()!=p.height()*2)sample=new BufferedImage(1240,p.height()*2,BufferedImage.TYPE_INT_ARGB);
-        Graphics2D old=g;hud(sample);g=old;
-        g.drawImage(sample,671-pw/2,193-ph/2,pw,ph,null);
+        glass(220,71,766,443,17,surface,m.prefs.dark()?115:149);
+        strong("主题",237,99,200,16,ink);
         for(int i=0;i<Settings.THEMES.length;i++){
-            final int index=i;int left=435+i*95;
-            if(p.theme==i)fill(left,252,90,36,14,TINT);
-            fill(left+2,254,86,32,12,hot(left,252,90,36)?FIELD:BG);
-            fill(left+10,263,14,14,7,Settings.COLORS[i][2]);
-            center(Settings.THEMES[i],left+23,276,61,15,INK);
-            hit(left,252,90,36,()->{p.theme=index;m.saveSettings();});
+            final int option=i;
+            int x=237+i*104;
+            round(x,110,97,47,10,alpha(over(x,110,97,47)?field:surface,220));
+            fill(x+42,117,13,13,4,Settings.COLORS[i][2]);
+            center(Settings.THEMES[i],x+2,147,93,12,i==p.theme?tint:ink);
+            hit(x,110,97,47,()->{p.theme=option;m.saveSettings();});
+            if(i==p.theme)segments.add(new Segment("theme",x,110,97,47,accent|0x38000000));
         }
-        for(int i=0;i<4;i++){
-            final int ix=i;
-            button(435+i*119,301,114,36,Settings.STYLES[i],p.style==i,()->{p.style=ix;p.visible=true;m.saveSettings();});
-        }
-        slider(361,"歌词大小",p.scale,60);
-        slider(401,"背景浓度",p.opacity,0);
-        label("菜单动画",436,451,99,16,INK);
-        for(int i=0;i<3;i++){
-            final int ix=i;
-            button(534+i*126,428,120,34,Settings.MOTION[i],p.motion==i,()->{p.motion=ix;m.saveSettings();});
-        }
-        button(435,477,151,41,p.visible?"隐藏歌词":"显示歌词",false,()->m.lyrics(""));
-        button(597,477,151,41,"底部居中",false,()->{p.x=.5;p.y=1;m.saveSettings();});
-        button(759,477,148,41,"拖动定位",true,()->m.page("position"));
-        center("按角色自动保存  ·  仅对你生效",429,546,480,13,MUTE);
+        label("歌词样式",238,190,98,15,muted);
+        switcher("style",342,167,622,36,Settings.STYLES,p.style,i->{p.style=i;p.visible=true;m.saveSettings();});
+        label("歌词组合",238,236,98,15,muted);
+        switcher("mix",342,212,622,36,Settings.MIX,p.lyricMix,this::mix);
+        lyricSlider(272,"大小",p.scale,60);
+        lyricSlider(312,"背景浓度",p.opacity,0);
+        label("动画",238,365,98,15,muted);
+        switcher("motion",342,342,622,36,Settings.MOTION,p.motion,i->{p.motion=i;m.saveSettings();});
+        button(237,399,142,36,p.visible?"隐藏歌词":"显示歌词",false,()->m.lyrics(""));
+        button(392,399,142,36,"底部居中",false,()->{p.x=.5;p.y=1;m.saveSettings();});
+        button(547,399,166,36,"预览并拖动定位",true,()->m.page("position"));
+        button(811,399,153,36,"恢复默认外观",false,()->{
+            Settings defaults=new Settings();
+            defaults.quality=p.quality;defaults.volume=p.volume;
+            m.prefs=defaults;m.saveSettings();
+        });
+        label("外观设置按角色保存在本机",239,471,632,14,muted);
     }
-    void slider(int cy,String name,int value,int low){
-        label(name,436,cy+6,100,16,INK);
-        int n=(value-low)*3;
-        fill(538,cy-3,300,6,3,m.prefs.dark()?0x535672:0xd5d3e7);
-        fill(538,cy-3,n,6,3,ACCENT);
-        fill(529+n,cy-9,18,18,9,TINT);
-        center(value+"%",845,cy+6,63,15,INK);
+    private void lyricSlider(int y,String title,int value,int min){
+        label(title,238,y+6,110,15,muted);
+        float percent=(value-min)/100f;
+        int n=Math.round(percent*551);
+        fill(345,y-3,551,6,3,field);
+        fill(345,y-3,n,6,3,accent);
+        fill(338+n,y-7,14,14,7,tint);
+        center(value+"%",905,y+6,59,14,ink);
     }
     void sliderValue(int row,int x){
-        int v=Math.min(100,Math.max(0,(int)Math.round((x-538)/3d)));
+        int v=(int)Math.round(100*Settings.unit((x-345)/551d));
         if(row==1)m.prefs.scale=60+v;else m.prefs.opacity=v;
         m.changed();
     }
+    private void playback(){
+        glass(220,72,766,441,17,surface,m.prefs.dark()?133:162);
+        if(!m.playback){empty("当前服务器需更新后才能使用播放设置",173);return;}
+        strong("收听模式",239,111,224,19,ink);
+        switcher("mode",240,126,723,39,new String[]{"全服同步","耳机模式"},m.solo?1:0,i->m.mode(i==1));
+        label(m.solo?"搜索结果和歌单歌曲只在你的客户端播放":"跟随服务器的队列、暂停状态和进度",240,191,719,14,muted);
+        strong("播放音质",239,233,230,19,ink);
+        qualityGrid();
+        String current=m.qualityLabel();
+        if(m.qualityDue!=0||m.streamSeq!=0||m.soloSeq!=0)current="正在请求音源…";
+        label(current.isEmpty()?"开始播放后显示实际音质":current,240,419,702,16,ink);
+        label(m.decoderHint(),240,452,702,14,muted);
+        button(814,462,149,34,m.solo?"重新连接音源":"重新同步",false,m::requestAudio);
+    }
+    private void qualityGrid(){
+        int n=Settings.QUALITY_LABELS.length;
+        for(int row=0;row<3;row++)round(240,249+row*48,Math.min(4,n-row*4)*181-6,41,11,alpha(field,207));
+        for(int i=0;i<n;i++){
+            final int q=i;
+            int y=252+i/4*48,x=243+i%4*181;
+            boolean active=i==m.prefs.quality;
+            if(!active&&over(x,y,169,35))round(x,y,169,35,8,alpha(surface,213));
+            center(Settings.QUALITY_LABELS[i],x+5,y+22,159,14,active?tint:ink);
+            hit(x,y,169,35,()->m.quality(q));
+            if(active)segments.add(new Segment("quality",x,y,169,35,accent|(m.prefs.dark()?0x53000000:0x35000000)));
+        }
+    }
+    private void account(){
+        glass(220,72,766,440,17,surface,m.prefs.dark()?136:163);
+        if(m.logged){
+            fill(495,129,67,67,19,accent);wave(520,162,WHITE,2);
+            strong(m.nick.isEmpty()?"网易云账号":m.nick,581,154,371,25,ink);
+            String tier="SVIP".equals(m.tier)?"SVIP 超级黑胶会员":"VIP".equals(m.tier)?"VIP 黑胶会员":m.tier;
+            strong(tier.isEmpty()?"权益待确认":tier,581,186,310,18,memberColor());
+            button(336,255,168,40,"查看我的歌单",true,()->m.page("library"));
+            button(519,255,158,40,"刷新会员状态",false,m::member);
+            button(693,255,139,40,"退出账号",false,m::logout);
+        }else{
+            int qx=490,qy=102,size=223;
+            fill(qx,qy,size,size,15,WHITE);
+            if(m.code!=null){
+                g.setRenderingHint(RenderingHints.KEY_INTERPOLATION,RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
+                g.drawImage(m.code,qx+9,qy+9,size-18,size-18,null);
+                g.setRenderingHint(RenderingHints.KEY_INTERPOLATION,RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            }else wave(593,213,accent,2);
+            center(m.loginStatus,249,359,708,18,ink);
+            button(528,379,148,38,"刷新二维码",true,m::qr);
+        }
+        center("当前服务器临时保管授权，退出账号或离服时清除。",247,479,712,14,muted);
+    }
     void positionHelp(BufferedImage im){
         start(im,620,56);
-        rect(0,0,620,56,23,new Color(23,20,44,220));
-        center("拖动歌词定位  ·  方向键微调  ·  回车保存  ·  Esc 取消",5,36,610,20,WHITE);
+        round(0,0,620,56,16,alpha(0x151c27,232));
+        center("拖动歌词  ·  方向键微调  ·  回车保存  ·  Esc 取消",8,35,604,19,WHITE);
         g.dispose();
     }
-    private void caption(String s,int x,int y,int w,int sz,int rgb,boolean centered){
-        text(s,x+1,y+2,w,sz,0x121222,true,centered);
+    private void shadow(String s,int x,int y,int w,int sz,int rgb,boolean centered){
+        text(s,x+1,y+1,w,sz,0x0c1420,true,centered);
         text(s,x,y,w,sz,rgb,true,centered);
     }
-    void hud(BufferedImage im){
+    void hud(BufferedImage image){
         Settings p=m.prefs;
-        int h=p.height(),idx=m.index(),mid=h/2+8;
-        start(im,620,h);
-        int accent=p.colors()[9];
-        rect(1,1,618,h-2,22,new Color((p.colors()[10]&0xffffff)|((p.opacity*255/100)<<24),true));
-        boolean empty=idx<0||m.lines.isEmpty();
-        String line=empty?(m.track==null?"风吹过山野，星光洒满归途":m.track.name()+"  ·  "+m.track.artist()):m.lines.get(idx).text();
-        double progress=m.track==null?.4:m.position()/(double)Math.max(1,m.track.ms());
+        int height=p.height(),index=m.index(),highlight=p.colors()[9];
+        List<Lyric> rows=m.displayedLines();
+        start(image,620,height);
+        round(1,1,618,height-2,17,alpha(p.colors()[10],p.opacity*255/100));
+        Lyric line=index>=0&&index<rows.size()?rows.get(index):null;
+        String primary=line==null?(m.track==null?"歌词预览":m.prefs.lyricMix==1&&rows.isEmpty()?"暂无翻译歌词":m.track.name()):line.text();
+        String secondary=line==null?(m.track==null&&p.lyricMix>=2?"拖动此处改变歌词位置":""):m.paired(line);
+        int offset=secondary.isEmpty()?0:10;
         if(p.style==3){
-            if(m.cover!=null){
-                Shape clip=g.getClip();g.setClip(new Ellipse2D.Float(16,13,80,80));
-                g.drawImage(m.cover,16,13,80,80,null);g.setClip(clip);
-            }else{
-                fill(16,13,80,80,40,p.colors()[2]);wave(42,54,WHITE);
+            cover(14,14,76,13);
+            shadow(m.track==null?"回声":m.track.artist(),108,31,488,15,WHITE,false);
+            shadow(primary,108,66,486,22,highlight,false);
+            if(!secondary.isEmpty())shadow(secondary,108,92,486,16,WHITE,false);
+        }else if(p.style==0){
+            int mid=height/2+7-offset;
+            if(index>0)shadow(rows.get(index-1).text(),24,mid-35,572,16,0xc9d2e4,true);
+            if(index>=0&&index+1<rows.size())shadow(rows.get(index+1).text(),24,mid+42+offset,572,16,0xc9d2e4,true);
+            int drift=(int)(shift(index)*14);
+            shadow(primary,18,mid+drift,584,23,highlight,true);
+            if(!secondary.isEmpty())shadow(secondary,18,mid+drift+23,584,16,WHITE,true);
+        }else{
+            int mid=height/2+7-offset;
+            shadow(primary,14,mid,592,23,p.style==2?WHITE:highlight,true);
+            if(p.style==2&&line!=null){
+                long end=index+1<rows.size()?rows.get(index+1).at():m.track.ms();
+                double t=Settings.unit((m.position()-line.at())/(double)Math.max(1,end-line.at()));
+                int w=g.getFontMetrics().stringWidth(fit(primary,592));
+                Shape clip=g.getClip();g.clipRect((620-w)/2,0,(int)(w*t),height);
+                center(primary,14,mid,592,23,highlight);
+                g.setClip(clip);
             }
-            fill(50,47,12,12,6,0x201a32);
-            caption(m.track==null?"回声  ·  音乐分享":m.track.name()+"  ·  "+m.track.artist(),114,38,481,16,WHITE,false);
-            caption(line,114,75,484,23,accent,false);
-        }else if(p.style==2){
-            double t=.55;
-            if(!empty){
-                long begin=m.lines.get(idx).at();
-                long end=idx+1<m.lines.size()?m.lines.get(idx+1).at():m.track.ms();
-                t=Settings.unit((m.position()-begin)/(double)Math.max(1,end-begin));
-            }
-            caption(line,15,mid,590,25,WHITE,true);
-            int len=g.getFontMetrics().stringWidth(fit(line,590));
-            g.clipRect((620-len)/2,0,(int)Math.round(len*t),h);
-            center(line,15,mid,590,25,accent);
-            g.setClip(null);
-        }else if(p.style==1)caption(line,14,mid,592,23,accent,true);
-        else{
-            double f=shift(idx);
-            if(empty){
-                caption(line,16,mid,588,23,accent,true);
-                if(m.track==null){
-                    g.setComposite(AlphaComposite.SrcOver.derive(.58f));
-                    center("沿着云朵经过的小路",16,mid-36,588,17,WHITE);
-                    center("月亮也跟着轻轻哼唱",16,mid+36,588,17,WHITE);
-                }
-            }else for(int i=Math.max(0,idx-2);i<=Math.min(m.lines.size()-1,idx+1);i++){
-                double d=i-idx+f;
-                if(Math.abs(d)>1.6)continue;
-                int y=(int)(mid+36*d),size=(int)(24-7*Math.min(1,Math.abs(d)));
-                g.setComposite(AlphaComposite.SrcOver.derive((float)Math.max(0,1-.52*Math.abs(d))));
-                caption(m.lines.get(i).text(),16,y,588,size,i==idx?accent:WHITE,true);
-            }
-            g.setComposite(AlphaComposite.SrcOver);
+            if(!secondary.isEmpty())shadow(secondary,16,mid+24,588,16,WHITE,true);
         }
-        if(p.opacity>0)fill(24,h-5,(int)(572*progress),3,2,accent);
         g.dispose();
     }
 }

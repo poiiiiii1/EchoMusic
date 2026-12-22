@@ -2,6 +2,7 @@ package cn.echo.fabric;
 
 import java.io.*;
 import java.net.*;
+import java.nio.file.*;
 import java.util.*;
 import java.util.function.*;
 import javax.sound.sampled.*;
@@ -17,8 +18,30 @@ final class Audio {
     private volatile int epoch;
     private volatile SourceDataLine line;
     private volatile InputStream source;
+    private volatile Process decoderProcess;
     private volatile long offset,anchor;
     private static long now(){return System.nanoTime()/1000000;}
+    private static final String FFMPEG=locateDecoder();
+    static boolean externalDecoder(){return FFMPEG!=null;}
+    private static String locateDecoder(){
+        String custom=System.getenv("ECHOMUSIC_FFMPEG"),local=System.getenv("LOCALAPPDATA");
+        if(custom!=null&&Files.isRegularFile(Paths.get(custom)))return Paths.get(custom).toAbsolutePath().toString();
+        if(local!=null){
+            Path file=Paths.get(local,"EchoMusic","ffmpeg","bin","ffmpeg.exe");
+            if(Files.isRegularFile(file))return file.toString();
+        }
+        String path=System.getenv("PATH");
+        if(path!=null)for(String dir:path.split(java.util.regex.Pattern.quote(File.pathSeparator))){
+            if(dir.isEmpty())continue;
+            try{
+                Path file=Paths.get(dir,"ffmpeg");
+                if(Files.isRegularFile(file)&&Files.isExecutable(file))return file.toAbsolutePath().toString();
+                Path exe=Paths.get(dir,"ffmpeg.exe");
+                if(Files.isRegularFile(exe)&&Files.isExecutable(exe))return exe.toAbsolutePath().toString();
+            }catch(InvalidPathException ignored){}
+        }
+        return null;
+    }
     void sync(long ms,boolean pause){
         offset=ms;anchor=now();paused=pause;
     }
@@ -27,8 +50,10 @@ final class Audio {
         ++epoch;
         InputStream old=source;source=null;
         SourceDataLine previous=line;line=null;
+        Process process=decoderProcess;decoderProcess=null;
         playing=false;error="";
-        if(old!=null || previous!=null)Compat.background(()->{
+        if(old!=null || previous!=null || process!=null)Compat.background(()->{
+            if(process!=null)process.destroyForcibly();
             if(previous!=null){previous.stop();previous.flush();previous.close();}
             if(old!=null)try{old.close();}catch(IOException ignored){}
         });
@@ -44,21 +69,88 @@ final class Audio {
         if(c.getResponseCode()!=200||c.getContentLengthLong()>maxBytes){c.disconnect();throw new IOException("Unavailable");}
         return c.getInputStream();
     }
-    void play(String url){
+    void play(String url,String format){
         stop();int token=epoch;
+        boolean mp3=format.isEmpty()||format.equals("mp3");
+        int maximum=(mp3?44:144)*1024*1024;
         Compat.background(()->{
-            try(InputStream in=open(url,44*1024*1024)){
+            try(InputStream in=open(url,maximum)){
                 if(token!=epoch)return;
                 source=in;
-                Ahead ahead=new Ahead();
+                Ahead ahead=new Ahead(maximum);
                 Compat.background(()->ahead.feed(in,()->epoch==token));
-                decode(ahead,token,null);
+                if(mp3)decode(ahead,token,null);
+                else decodeExternal(ahead,token,null);
             }catch(Exception e){
                 if(epoch==token)error=e instanceof LineUnavailableException?"音频设备不可用，请检查默认输出":"音频连接中断，请点重新同步";
             }finally{if(epoch==token){playing=false;source=null;}}
         });
     }
     interface Monitor {void write(double position,int count)throws Exception;}
+    void decodeExternal(InputStream compressed,int token,Monitor monitor)throws Exception{
+        if(FFMPEG==null)throw new IOException("FFmpeg is unavailable");
+        // Network I/O stays in open(), so the decoder sees only the authorized media bytes.
+        Process process=new ProcessBuilder(FFMPEG,"-hide_banner","-loglevel","error",
+            "-protocol_whitelist","pipe","-i","pipe:0","-vn","-sn","-dn",
+            "-ac","2","-c:a","pcm_s24le","-f","wav","pipe:1").start();
+        if(epoch!=token){process.destroyForcibly();return;}
+        decoderProcess=process;
+        Compat.background(()->{
+            try(InputStream errors=process.getErrorStream()){byte[] b=new byte[1024];while(errors.read(b)>=0){}}
+            catch(IOException ignored){}
+        });
+        Compat.background(()->{
+            try(OutputStream input=process.getOutputStream()){
+                byte[] b=new byte[32768];int n;
+                while(epoch==token&&(n=compressed.read(b))>=0)input.write(b,0,n);
+            }catch(IOException ignored){}
+        });
+        SourceDataLine output=null;
+        try(AudioInputStream pcm=AudioSystem.getAudioInputStream(new BufferedInputStream(process.getInputStream()))){
+            AudioFormat format=pcm.getFormat();
+            int frameSize=format.getFrameSize();
+            int rate=(int)format.getSampleRate();
+            if(frameSize!=6||rate<=0)throw new IOException("Unsupported PCM frame format");
+            byte[] buf=new byte[Math.max(6,rate/50*frameSize)];
+            double cursor=0;
+            boolean held=false;
+            while(epoch==token){
+                if(paused){
+                    if(!held&&output!=null)output.stop();
+                    held=true;playing=false;Thread.sleep(18);continue;
+                }
+                if(held){if(output!=null)output.start();held=false;}
+                long at=target();
+                if(cursor-at>150){Thread.sleep(15);continue;}
+                int n=pcm.read(buf);
+                if(n<0)break;
+                double duration=1000d*n/frameSize/rate;
+                if(cursor+duration>=at-250){
+                    if(output==null&&monitor==null){
+                        output=AudioSystem.getSourceDataLine(format);
+                        output.open(format,rate/10*frameSize);
+                        if(epoch!=token)return;
+                        line=output;output.start();
+                    }
+                    float gain=volume;
+                    for(int i=0;i<n;i+=3){
+                        int sample=(buf[i]&255)|((buf[i+1]&255)<<8)|(buf[i+2]<<16);
+                        int scaled=(int)(sample*gain);
+                        buf[i]=(byte)scaled;buf[i+1]=(byte)(scaled>>8);buf[i+2]=(byte)(scaled>>16);
+                    }
+                    playing=true;
+                    if(monitor!=null)monitor.write(cursor,n);else output.write(buf,0,n);
+                }
+                cursor+=duration;
+            }
+            if(epoch==token&&cursor<160)throw new IOException("Decoder returned no PCM");
+            if(output!=null&&epoch==token&&!paused)output.drain();
+        }finally{
+            process.destroyForcibly();
+            if(output!=null)output.close();
+            if(epoch==token){decoderProcess=null;line=null;playing=false;}
+        }
+    }
     // Monitor is only used in the headless decoder test, in place of an audio device.
     void decode(InputStream in,int token,Monitor monitor)throws Exception{
         Bitstream stream=new Bitstream(new BufferedInputStream(in,65536));
@@ -110,7 +202,9 @@ final class Audio {
     }
     private static final class Ahead extends InputStream {
         final ArrayDeque<byte[]> queue=new ArrayDeque<>();
+        final int maximum;
         boolean done,bad;int head;
+        Ahead(int maximum){this.maximum=maximum;}
         void feed(InputStream in,BooleanSupplier current){
             boolean failed=false;
             try{
@@ -118,7 +212,7 @@ final class Audio {
                 while(current.getAsBoolean()){
                     byte[] b=Compat.bytes(in,32768);
                     if(b.length==0)break;
-                    if((sum+=b.length)>44*1024*1024)throw new IOException();
+                    if((sum+=b.length)>maximum)throw new IOException();
                     synchronized(this){queue.addLast(b);notifyAll();}
                 }
             }catch(IOException ex){failed=true;}

@@ -55,7 +55,7 @@ async function call(api,method,opts) {
 class Radio {
   constructor(api,config,emit,clock=()=>performance.now()) {
     this.api=api; this.cfg=config; this.emit=emit; this.clock=clock;
-    this.songs=new Map(); this.queue=[]; this.current=null; this.lines=[];
+    this.songs=new Map(); this.queue=[]; this.current=null; this.lines=[]; this.translated=[];
     this.players=new Map(); this.votes=new Set(); this.serial=0; this.rev=0;
     this.started=0; this.paused=null;
   }
@@ -84,7 +84,7 @@ class Radio {
   }
   elapsed(){return !this.current ? 0 : Math.max(0,(this.paused??this.clock())-this.started)}
   snapshot() {
-    return {rev:this.rev,serial:this.serial,track:this.current,queue:this.queue,lines:this.lines,
+    return {rev:this.rev,serial:this.serial,track:this.current,queue:this.queue,lines:this.lines,translated:this.translated,
       paused:this.paused!==null,position:Math.round(this.elapsed()),votes:this.votes.size,needed:this.needed()};
   }
   needed(){return Math.floor(this.players.size/2)+1}
@@ -116,13 +116,14 @@ class Radio {
   }
   next() {
     this.current=this.queue.shift()||null;
-    this.started=this.clock(); this.paused=null; this.lines=[]; this.votes.clear();
+    this.started=this.clock(); this.paused=null; this.lines=[]; this.translated=[]; this.votes.clear();
     const serial=++this.serial;
     this.update();
     if(!this.current) return;
     call(this.api,'lyric',{id:this.current.id}).then(({body})=>{
       if(this.serial!==serial) return;
-      this.lines=lrc(body.lrc?.lyric); this.update();
+      const lyrics=readLyrics(body);
+      this.lines=lyrics.lines; this.translated=lyrics.translated; this.update();
     }).catch(()=>{}); // Lyrics are optional. Never interrupt playback on a missing LRC.
   }
   tick(){if(this.current && this.paused===null && this.elapsed()>=this.current.ms) this.next()}
@@ -150,4 +151,7 @@ class Radio {
     fail('只有点歌人和管理员能控制当前歌曲');
   }
 }
-module.exports={Radio,UserError,call,cdn,lrc,fail};
+function readLyrics(body) {
+  return {lines:lrc(body.lrc?.lyric),translated:lrc(body.tlyric?.lyric)};
+}
+module.exports={Radio,UserError,call,cdn,lrc,readLyrics,fail,clean,song};

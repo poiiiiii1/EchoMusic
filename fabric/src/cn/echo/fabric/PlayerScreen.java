@@ -9,6 +9,21 @@ final class PlayerScreen extends Screen {
     final PlayerModel m;
     final Art art;
     final Surface surface,preview=new Surface("position"),help=new Surface("help");
+    private final java.util.Map<String,Slide> sliders=new java.util.HashMap<>();
+    private static final class Slide {
+        double from,target;
+        long start;
+        Slide(int x,long time){from=target=x;start=time;}
+        double position(long time){
+            double progress=Settings.unit((time-start)/175d);
+            return target+(from-target)*(1-progress)*(1-progress)*(1-progress);
+        }
+        int move(int x,long time,boolean animated){
+            if(!animated){from=target=x;return x;}
+            if(target!=x){from=position(time);target=x;start=time;}
+            return (int)Math.round(position(time));
+        }
+    }
     int x,y,w,h,hover=-1,drag,grabX,grabY,helpY,helpH,frameStamp;
     double originalX,originalY;
     long opened,closing;
@@ -55,11 +70,34 @@ final class PlayerScreen extends Screen {
         int interval=0;
         if(settled){
             int idx=m.index();
-            boolean scrolling=m.screen.equals("home")&&idx>=0&&art.shift(idx)>.006&&!m.audio.paused;
-            interval=scrolling?90:m.track!=null||m.noticeUntil>now-800||m.screen.equals("search")?250:0;
+            boolean scrolling=(m.screen.equals("home")||m.screen.equals("lyrics"))&&idx>=0&&art.shift(idx)>.006&&!m.audio.paused;
+            interval=scrolling?58:m.track!=null||m.noticeUntil>now-800?245:0;
         }
         surface.scaled(ctx,x,y,w,h,baseW,baseH,frameStamp,interval,im->art.menu(im,ax,ay));
+        for(Art.Segment segment:art.segments){
+            Slide animation=sliders.computeIfAbsent(segment.key,k->new Slide(segment.x,now));
+            int thumb=animation.move(segment.x,now,motion!=0);
+            Slide vertical=sliders.computeIfAbsent(segment.key+"/y",k->new Slide(segment.y,now));
+            int row=vertical.move(segment.y,now,motion!=0);
+            int left=sx(thumb),right=sx(thumb+segment.w);
+            int top=sy(row),bottom=sy(row+segment.h);
+            roundedThumb(ctx,left,top,right,bottom,segment.color);
+        }
+        if(m.track!=null){
+            int end=Art.PROGRESS_X+(int)(Art.PROGRESS_W*m.position()/Math.max(1,m.track.ms()));
+            ctx.fill(sx(Art.PROGRESS_X),sy(Art.PROGRESS_Y),sx(end),sy(Art.PROGRESS_Y+3),m.prefs.colors()[2]|0xff000000);
+        }
         if(opened==0)opened=PlayerModel.now();
+    }
+    private void roundedThumb(DrawContext ctx,int l,int t,int r,int b,int color){
+        int radius=Math.min((b-t)/2,Math.max(1,(int)Math.round(w*8d/Art.W)));
+        for(int row=0;row<radius;row++){
+            double d=radius-row-.55;
+            int inset=(int)Math.round(radius-Math.sqrt(radius*radius-d*d));
+            ctx.fill(l+inset,t+row,r-inset,t+row+1,color);
+            ctx.fill(l+inset,b-row-1,r-inset,b-row,color);
+        }
+        if(b-t>2*radius)ctx.fill(l,t+radius,r,b-radius,color);
     }
     @Override public void tick(){
         super.tick();
@@ -72,6 +110,8 @@ final class PlayerScreen extends Screen {
     }
     private int rx(double a){return (int)((a-x)*Art.W/Math.max(1,w));}
     private int ry(double b){return (int)((b-y)*Art.H/Math.max(1,h));}
+    private int sx(int value){return x+(int)Math.round(value*w/(double)Art.W);}
+    private int sy(int value){return y+(int)Math.round(value*h/(double)Art.H);}
     @Override public boolean mouseClicked(double a,double b,int button){
         if(button!=0||closing!=0)return false;
         if(positioning){
@@ -82,11 +122,11 @@ final class PlayerScreen extends Screen {
             drag=4;moveTo((int)a-grabX,(int)b-grabY);return true;
         }
         int px=rx(a),py=ry(b);
-        if(px>=74&&px<=292&&py>=537&&py<=573){drag=3;art.volume(px);return true;}
-        if(m.screen.equals("settings")&&px>=524&&px<=851&&py>=344&&py<=418){
-            drag=py<381?1:2;art.sliderValue(drag,px);return true;
+        if(px>=Art.VOLUME_X-6&&px<=Art.VOLUME_X+Art.VOLUME_W+6&&Math.abs(py-Art.VOLUME_Y)<12){drag=3;art.volume(px);return true;}
+        if(m.screen.equals("settings")&&px>=334&&px<=904&&py>=258&&py<=324){
+            drag=py<292?1:2;art.sliderValue(drag,px);return true;
         }
-        if(px>=890&&px<=932&&py>=24&&py<=62){close();return true;}
+        if(px>=945&&px<=983&&py>=20&&py<=54){close();return true;}
         art.click(px,py);
         if(m.screen.equals("position")){
             positioning=true;originalX=m.prefs.x;originalY=m.prefs.y;
@@ -100,16 +140,17 @@ final class PlayerScreen extends Screen {
         return drag!=0;
     }
     @Override public boolean mouseReleased(double a,double b,int button){
-        if(drag==1||drag==2)m.saveSettings();
+        if(drag>=1&&drag<=3)m.saveSettings();
         drag=0;return true;
     }
     @Override public boolean mouseScrolled(double a,double b,double dx,double dy){
-        if(m.screen.equals("search")||m.screen.equals("queue")){m.scroll-=(int)Math.signum(dy);m.dirty++;}
+        if(m.screen.equals("search")||m.screen.equals("queue")||m.screen.equals("playlist")||
+           m.screen.equals("library")||m.screen.equals("history")){m.scroll-=(int)Math.signum(dy);m.dirty++;}
         return true;
     }
     private void input(String value){
         String v=(m.query+value).replaceAll("[\\p{Cntrl}§]","");
-        m.query=v.substring(0,v.offsetByCodePoints(0,Math.min(60,v.codePointCount(0,v.length()))));m.dirty++;
+        m.editQuery(v.substring(0,v.offsetByCodePoints(0,Math.min(60,v.codePointCount(0,v.length())))));
     }
     @Override public boolean charTyped(char ch,int mods){
         if(m.screen.equals("search")&&ch>=32){input(String.valueOf(ch));return true;}return false;
@@ -127,12 +168,12 @@ final class PlayerScreen extends Screen {
             moveTo(box[0],box[1]);return true;
         }
         if(key==GLFW.GLFW_KEY_F8){close();return true;}
-        if(key==GLFW.GLFW_KEY_ESCAPE){if(m.screen.equals("home"))close();else m.page("home");return true;}
+        if(key==GLFW.GLFW_KEY_ESCAPE){if(m.screen.equals("home"))close();else m.back();return true;}
         if(m.screen.equals("search")){
             if(key==GLFW.GLFW_KEY_ENTER||key==GLFW.GLFW_KEY_KP_ENTER)m.search();
-            else if(key==GLFW.GLFW_KEY_BACKSPACE&&!m.query.isEmpty())m.query=m.query.substring(0,m.query.offsetByCodePoints(m.query.length(),-1));
+            else if(key==GLFW.GLFW_KEY_BACKSPACE&&!m.query.isEmpty())m.editQuery(m.query.substring(0,m.query.offsetByCodePoints(m.query.length(),-1)));
             else if(isPaste(key))input(client.keyboard.getClipboard());
-            else if(key==GLFW.GLFW_KEY_DELETE)m.query="";
+            else if(key==GLFW.GLFW_KEY_DELETE)m.editQuery("");
             m.dirty++;return true;
         }
         if(key==GLFW.GLFW_KEY_SPACE){m.playPause();return true;}
@@ -140,7 +181,7 @@ final class PlayerScreen extends Screen {
     }
     @Override public void removed(){
         if(positioning)finish(false);
-        if(drag==1||drag==2)m.saveSettings();
+        if(drag>=1&&drag<=3)m.saveSettings();
         if(m.screen.equals("login"))m.cancelQr();
         preview.release();help.release();super.removed();
     }

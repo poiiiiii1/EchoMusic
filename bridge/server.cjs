@@ -4,15 +4,20 @@ const fs=require('node:fs');
 const path=require('node:path');
 const {randomBytes}=require('node:crypto');
 const {createInterface}=require('node:readline');
-const {Radio,UserError,call,cdn,lrc,fail}=require('./music.cjs');
+const {Radio,UserError,call,cdn,readLyrics,clean,fail}=require('./music.cjs');
 const {membership}=require('./membership.cjs');
+const {playlists}=require('./playlists.cjs');
 const token=()=>randomBytes(32).toString('base64url');
 const message=e=>e instanceof UserError?e.message:'暂时无法完成操作，请稍后再试';
 const file=(name)=>fs.readFileSync(path.join(__dirname,'web',name));
 const qualities=new Set([128000,192000,320000]);
+const levels=new Set(['standard','higher','exhigh','lossless','hires','jyeffect','sky','vivid','dolby','jymaster']);
+const formats=new Set(['mp3','flac','wav','aac','m4a','mp4','ogg','opus','ec3','eac3','mha','mhm']);
+const mp3Rates=new Map([['standard',128000],['higher',192000],['exhigh',320000]]);
 function service(api,cfg,send) {
   const origin=new URL(cfg.url).origin;
   const radio=new Radio(api,cfg,state=>send({event:'state',state}));
+  const browse=playlists(api,radio);
   const tickets=new Map(), sessions=new Map(), native=new Map();
   const timer=setInterval(()=>{
     radio.tick();
@@ -27,20 +32,26 @@ function service(api,cfg,send) {
   }
   function state(s,rev) {
     const {rev:r,position,paused,serial}=radio.snapshot();
-    const status={logged:!!s.cookie,member:s.member||null,admin:radio.player(s.id).admin,me:s.id,position,paused,serial,rev:r,playback:1};
+    const status={logged:!!s.cookie,member:s.member||null,admin:radio.player(s.id).admin,me:s.id,position,paused,serial,rev:r,playback:1,library:1,qualityLevels:1};
     return rev===r?status:{...radio.snapshot(),...status};
   }
-  async function source(s,track,br,stillCurrent) {
+  async function source(s,track,br,level,stillCurrent) {
     const epoch=s.epoch;
-    const {body}=await call(api,'song_url',{id:track.id,br,...(s.cookie?{cookie:s.cookie}:{})});
+    const auth=s.cookie?{cookie:s.cookie}:{};
+    const {body}=level&&!mp3Rates.has(level)?
+      await call(api,'song_url_v1',{id:track.id,level,...auth}):
+      await call(api,'song_url',{id:track.id,br:mp3Rates.get(level)||br,...auth});
     const item=body.data?.find(x=>String(x.id)===track.id);
     if(epoch!==s.epoch || !stillCurrent()) fail('播放状态已更新');
     if(!item || item.code!==200 || !cdn(item.url) || item.freeTrialInfo ||
        (item.time>0 && item.time<track.ms-10000)) {
       fail(s.cookie?'当前账号没有完整播放权限，或歌曲暂不可用':'该曲需会员、购买或暂不可用，请扫码后重试');
     }
-    if(item.type && String(item.type).toLowerCase()!=='mp3') fail('该音源格式暂不支持，请尝试其他音质');
-    return {url:cdn(item.url),br:Number(item.br)||0,requested:br,
+    const format=String(item.type||item.encodeType||'mp3').toLowerCase();
+    if(!formats.has(format)||(!level&&format!=='mp3')) fail('该音源的格式暂不支持，请选择其他音质');
+    const actual=String(item.level||(format==='mp3'&&item.br>=320000?'exhigh':format==='mp3'&&item.br>=192000?'higher':format==='mp3'&&item.br>0?'standard':''));
+    return {url:cdn(item.url),br:Number(item.br)||0,requested:br,requestedLevel:level,format,
+      level:levels.has(actual)?actual:'',
       expires:Date.now()+Math.min(600000,Math.max(10000,(Number(item.expi)||120)*800))};
   }
   function bitrate(quality) {
@@ -48,33 +59,40 @@ function service(api,cfg,send) {
     if(!qualities.has(quality)) fail('无效的音质');
     return quality;
   }
-  async function stream(s,serial,quality) {
+  function qualityLevel(level) {
+    if(level==null||level==='')return '';
+    if(!levels.has(level))fail('无效的音质档位');
+    return level;
+  }
+  async function stream(s,serial,quality,requestedLevel) {
     const track=radio.current;
     if(!track || serial!==radio.serial) fail('歌曲已切换');
     const br=bitrate(quality);
-    if(s.media?.serial===serial && s.media.requested===br && s.media.expires>Date.now()) return s.media;
+    const level=qualityLevel(requestedLevel);
+    if(s.media?.serial===serial && s.media.requested===br && s.media.requestedLevel===level && s.media.expires>Date.now()) return s.media;
     radio.limit(radio.player(s.id),'stream',500);
-    const media=await source(s,track,br,()=>serial===radio.serial);
+    const media=await source(s,track,br,level,()=>serial===radio.serial);
     return s.media={...media,serial};
   }
-  async function personal(s,p,id,quality) {
+  async function personal(s,p,id,quality,requestedLevel) {
     const br=bitrate(quality);
+    const level=qualityLevel(requestedLevel);
     const old=s.personal;
-    if(old?.track.id===id && old.requested===br && old.expires>Date.now())return old;
+    if(old?.track.id===id && old.requested===br && old.requestedLevel===level && old.expires>Date.now())return old;
     radio.limit(p,'personal',700);
     const epoch=s.epoch;
     const track=await radio.resolve(id);
     if(epoch!==s.epoch || radio.player(p.id)!==p)fail('播放状态已更新');
     const same=old?.track.id===id;
-    const lyrics=same?Promise.resolve(old.lines):
-      call(api,'lyric',{id}).then(({body})=>lrc(body.lrc?.lyric)).catch(()=>[]);
-    const [media,lines]=await Promise.all([source(s,track,br,()=>true),lyrics]);
+    const lyrics=same?Promise.resolve({lines:old.lines,translated:old.translated}):
+      call(api,'lyric',{id}).then(({body})=>readLyrics(body)).catch(()=>({lines:[],translated:[]}));
+    const [media,words]=await Promise.all([source(s,track,br,level,()=>true),lyrics]);
     if(epoch!==s.epoch || radio.player(p.id)!==p)fail('播放状态已更新');
-    return s.personal={...media,track,lines};
+    return s.personal={...media,track,...words};
   }
   async function auth(s,p,op) {
     if(op==='logout') {
-      s.epoch++;s.cookie=null;s.qr=null;s.media=null;s.personal=null;s.member=null;
+      s.epoch++;s.cookie=null;s.qr=null;s.media=null;s.personal=null;s.member=null;browse.clear(s);
       p.limits.delete('stream');p.limits.delete('personal');
       return {logged:false};
     }
@@ -99,7 +117,7 @@ function service(api,cfg,send) {
       if(body.code===803) {
         const granted=Array.isArray(cookie)?cookie.map(c=>c.split(';')[0]).join('; '):'';
         if(!granted || !/(?:^|;\s*)MUSIC_U=/.test(granted)) fail('登录未完成，请刷新二维码');
-        s.cookie=granted;s.qr=null;s.epoch++;s.media=null;s.personal=null;s.member=null;
+        s.cookie=granted;s.qr=null;s.epoch++;s.media=null;s.personal=null;s.member=null;browse.clear(s);
         p.limits.delete('stream');p.limits.delete('personal');
         membership(api,s).catch(()=>{});
       }
@@ -112,13 +130,22 @@ function service(api,cfg,send) {
   async function client(s,p,d) {
     switch(d.op) {
       case 'state':return state(s,d.rev);
-      case 'stream':return stream(s,d.serial,d.br);
+      case 'stream':return stream(s,d.serial,d.br,d.level);
       case 'member':
         radio.limit(p,'member',8000);
         return {member:await membership(api,s)};
       case 'qr':case 'check':case 'logout':case 'cancel':return auth(s,p,d.op);
       default:return command(p,d);
     }
+  }
+  async function suggest(p,q) {
+    radio.limit(p,'suggest',650);
+    const keywords=clean(q,60);
+    if(!keywords)return {keywords:[]};
+    const {body}=await call(api,'search_suggest',{keywords,type:'mobile'});
+    const rows=body.result?.allMatch;
+    const hints=Array.isArray(rows)?rows.map(item=>clean(item.keyword,38)).filter(Boolean):[];
+    return {keywords:[...new Set(hints)].slice(0,6)};
   }
   async function command(p,d) {
     switch(d.op) {
@@ -138,7 +165,9 @@ function service(api,cfg,send) {
         p.admin=!!d.admin;
         if(!native.has(p.id))native.set(p.id,{id:p.id,epoch:0});
         const s=native.get(p.id);
-        if(d.payload.op==='solo')return personal(s,p,d.payload.id,d.payload.br);
+        if(d.payload.op==='solo')return personal(s,p,d.payload.id,d.payload.br,d.payload.level);
+        if(d.payload.op==='suggest')return suggest(p,d.payload.q);
+        if(browse.handles(d.payload.op))return browse.request(s,p,d.payload);
         return client(s,p,d.payload);
       }
       case 'ticket': {

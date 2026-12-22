@@ -69,7 +69,7 @@ public final class EchoClient implements ClientModInitializer {
             JsonObject msg=new JsonParser().parse(raw).getAsJsonObject();
             String op=msg.get("op").getAsString();
             if(op.equals("open"))open(msg.get("value").getAsString());
-            else if(op.equals("searchBox")){open("search");model.query=msg.get("value").getAsString();if(!model.query.trim().isEmpty())model.search();}
+            else if(op.equals("searchBox")){open("search");model.searchType(false);model.editQuery(msg.get("value").getAsString());if(!model.query.trim().isEmpty())model.search();}
             else if(op.equals("lyrics"))model.lyrics(msg.get("value").getAsString());
             else model.response(msg);
         }catch(RuntimeException invalid){model.notice("同步信息不完整，请重试");}

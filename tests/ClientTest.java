@@ -14,16 +14,23 @@ public class ClientTest {
         var state=JsonParser.parseString("""
         {"op":"state","seq":1,"serial":11,"rev":7,"logged":false,"admin":false,"me":"test","paused":true,"position":33800,
           "track":{"id":"11","name":"晚风与星光","artist":"Echo Music","cover":"","owner":"test","by":"EchoTester","ms":219000,"fee":0},
-          "queue":[],"lines":[{"at":0,"text":"落日靠在山的那边"},{"at":17500,"text":"在晚风吹来的时候"},{"at":28500,"text":"我收集了一整片星空"},{"at":39000,"text":"沿着月光走到你身旁"},{"at":47000,"text":"等下一次天亮"}]}
+          "queue":[],"lines":[{"at":0,"text":"落日靠在山的那边"},{"at":17500,"text":"在晚风吹来的时候"},{"at":28500,"text":"我收集了一整片星空"},{"at":39000,"text":"沿着月光走到你身旁"},{"at":47000,"text":"等下一次天亮"}],
+          "translated":[{"at":28540,"text":"I gathered a sky full of stars"}]}
         """).getAsJsonObject();
         m.response(state);
         check(m.index()==2&&m.audio.paused,"timeline");
+        check(m.paired(m.displayedLines().get(2)).contains("stars"),"original plus translation");
+        m.prefs.lyricMix=3;
+        check(m.index()==0&&m.paired(m.displayedLines().get(0)).contains("星空"),"translation plus original");
+        m.prefs.lyricMix=1;
+        check(m.paired(m.displayedLines().get(0)).isEmpty(),"translation only");
+        m.prefs.lyricMix=2;
         var art=new Art(m);
         var im=new BufferedImage(1440,891,BufferedImage.TYPE_INT_ARGB);
         art.menu(im,0,0);ImageIO.write(im,"png",new File("build/fabric/menu.png"));
         var hud=new BufferedImage(930,189,BufferedImage.TYPE_INT_ARGB);
         art.hud(hud);ImageIO.write(hud,"png",new File("build/fabric/lyrics.png"));
-        check(art.click(758,42)&&m.screen.equals("login")&&m.qrSeq>0,"login button");
+        check(art.click(57,480)&&m.screen.equals("login")&&m.qrSeq>0,"login button");
         m.response(JsonParser.parseString("{\"op\":\"check\",\"seq\":0,\"code\":803}").getAsJsonObject());
         state.addProperty("logged",true);state.addProperty("seq",3);
         state.add("member",JsonParser.parseString("{\"nick\":\"测试\",\"tier\":\"SVIP\"}"));
@@ -52,6 +59,16 @@ public class ClientTest {
         Thread.sleep(300);check(last.get()>5600,"late join");
         sound.stop();test.join(2000);
         check(!test.isAlive(),"stop");
+        if(Audio.externalDecoder()&&new File("build/fabric/tone.flac").isFile()){
+            var extended=new Audio();
+            var samples=new AtomicInteger();
+            extended.sync(0,false);
+            try(InputStream in=new FileInputStream("build/fabric/tone.flac")){
+                extended.decodeExternal(in,0,(pos,count)->{samples.addAndGet(count);if(pos>850)extended.stop();});
+            }
+            check(samples.get()>50000,"24-bit FLAC decoding");
+            System.out.println("PASS FFmpeg FLAC to 24-bit PCM");
+        }
         System.out.println("PASS native menu, login, member, timed lyrics, MP3 frames "+frames.get()+", 3 pauses/resumes, seek and stop");
     }
 }
