@@ -3,3 +3,11 @@ Copyright by the JavaLayer authors, JavaZOOM and contributors, distributed under
 Library source and notices: https://repo.maven.apache.org/maven2/javazoom/jlayer/1.0.1/jlayer-1.0.1-sources.jar
 Original library: https://repo.maven.apache.org/maven2/javazoom/jlayer/1.0.1/jlayer-1.0.1.jar
 The decoder classes can be replaced by rebuilding with a compatible jlayer.jar in build/fabric using fabric/build.ps1.
+
+jFLAC 1.5.2, org.jflac (Josh Coalson, jFLAC contributors, GNU Library GPL v2 or later).
+https://repo.maven.apache.org/maven2/org/jflac/jflac-codec/1.5.2/jflac-codec-1.5.2-sources.jar
+JAAD 0.9.4, net.sourceforge.jaad (JAAD authors and Karstian Lee, Apache License 2.0).
+https://repo.maven.apache.org/maven2/com/tianscar/javasound/jaad/0.9.4/jaad-0.9.4-sources.jar
+Libraries are unmodified and replaceable. To relink, replace their package directories in the JAR
+or update the library and SHA-256 in fabric/build.ps1 and rebuild from source.
+UI and quality flow inspiration: https://github.com/zihe114514/MuoniumPlayer-multiversion (Apache-2.0).

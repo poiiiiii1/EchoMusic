@@ -43,6 +43,7 @@ function legacyNetwork(s){
   .replace('ClientPlayNetworking.send(new Wire(d.toString().getBytes(StandardCharsets.UTF_8)));','ClientPlayNetworking.send(CHANNEL,new PacketByteBuf(Unpooled.wrappedBuffer(d.toString().getBytes(StandardCharsets.UTF_8))));');
 }
 function named(s,k){
+ if(k<170)s=s.replace('mc.player.getYaw()', 'mc.player.yaw');
  if(k<205)s=legacyNetwork(s);
  if(k>=202&&k<205)s=s.replace('import net.fabricmc.fabric.api.client.networking.v1.*;', 'import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;\nimport net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;');
  if(k<210)s=s.replaceAll('Identifier.of(','new Identifier(');
@@ -51,22 +52,23 @@ function named(s,k){
  if(k<200){
   s=s.replaceAll('net.minecraft.client.gui.DrawContext','net.minecraft.client.util.math.MatrixStack').replaceAll('DrawContext','MatrixStack');
   s=s.replaceAll('ctx.fill(', 'net.minecraft.client.gui.DrawableHelper.fill(ctx,');
-  s=s.replace('ctx.drawTexture(id,left,top,w,h,0f,0f,tw,th,tw,th);',(k<170?'MinecraftClient.getInstance().getTextureManager().bindTexture(id);':'RenderSystem.setShaderTexture(0,id);')+'\n        net.minecraft.client.gui.DrawableHelper.drawTexture(ctx,left,top,w,h,0f,0f,tw,th,tw,th);');
+  s=s.replace('ctx.drawTexture(id,left,top,w,h,u,0f,pixels,th,tw,th);',(k<170?'MinecraftClient.getInstance().getTextureManager().bindTexture(id);':'RenderSystem.setShaderTexture(0,id);')+'\n        net.minecraft.client.gui.DrawableHelper.drawTexture(ctx,left,top,w,h,u,0f,pixels,th,tw,th);');
  }
  if(k<170)s=s.replaceAll('RenderSystem.setShaderColor(', 'RenderSystem.color4f(');
  if(k<=170)s=s.replace('mc.setScreen(','mc.openScreen(').replace('data.setColor(','data.setPixelColor(');
  if(k<=180)s=s.replace('shouldPause()','isPauseScreen()');
  if(k<182)s=s.replaceAll('close()','onClose()');
- if(k>=212)s=s.replace('RenderSystem.enableBlend();RenderSystem.defaultBlendFunc();','').replace('RenderSystem.disableBlend();','').replace('ctx.drawTexture(id,left,top,w,h,0f,0f,','ctx.drawTexture('+(k>=216?'net.minecraft.client.gl.RenderPipelines.GUI_TEXTURED':'net.minecraft.client.render.RenderLayer::getGuiTextured')+',id,left,top,0f,0f,w,h,')
+ if(k>=212)s=s.replace('RenderSystem.enableBlend();RenderSystem.defaultBlendFunc();','').replace('RenderSystem.disableBlend();','').replace('ctx.drawTexture(id,left,top,w,h,u,0f,','ctx.drawTexture('+(k>=216?'net.minecraft.client.gl.RenderPipelines.GUI_TEXTURED':'net.minecraft.client.render.RenderLayer::getGuiTextured')+',id,left,top,u,0f,w,h,')
   .replace('data.setColor(x,y,(v&0xff00ff00)|((v&255)<<16)|((v>>>16)&255));','data.setColorArgb(x,y,v);');
  if(k>=212)s=s.replace('RenderSystem.setShaderColor(1,1,1,a);','int tint=(Math.round(255*a)<<24)|0xffffff;')
-  .replace('RenderSystem.setShaderColor(1,1,1,1);','').replace('w,h,tw,th,tw,th);','w,h,tw,th,tw,th,tint);');
+  .replace('RenderSystem.setShaderColor(1,1,1,1);','').replace('w,h,pixels,th,tw,th);','w,h,pixels,th,tw,th,tint);');
  if(k>=215)s=s.replace('new NativeImageBackedTexture(tw,th,false)','new NativeImageBackedTexture("EchoMusic",tw,th,false)').replace('texture.setFilter(true,false);','');
- if(k>=219)s=inputEvents(s,false).replace('"category.echomusic"', 'KeyBinding.Category.create(net.minecraft.util.Identifier.of("echomusic","music"))');
+ if(k>=219)s=inputEvents(s,false).replace('String category="category.echomusic"', 'KeyBinding.Category category=KeyBinding.Category.create(net.minecraft.util.Identifier.of("echomusic","music"))');
  return s;
 }
 function modern(s,k){
  s=inputEvents(s,true)
+  .replace("mc.player.getYaw()", "mc.player.getYRot()")
   .replaceAll('net.minecraft.network.RegistryByteBuf','net.minecraft.network.RegistryFriendlyByteBuf')
   .replaceAll('RegistryByteBuf','RegistryFriendlyByteBuf')
   .replaceAll('net.minecraft.network.codec.PacketCodec','net.minecraft.network.codec.StreamCodec')
@@ -80,8 +82,8 @@ function modern(s,k){
   .replaceAll('net.minecraft.text.Text','net.minecraft.network.chat.Component').replaceAll('Text.literal(','Component.literal(')
   .replace('net.minecraft.client.option.KeyBinding','net.minecraft.client.KeyMapping')
   .replaceAll('KeyBinding','KeyMapping').replaceAll('keybinding','keymapping')
-  .replace('"category.echomusic"','KeyMapping.Category.register(net.minecraft.resources.Identifier.fromNamespaceAndPath("echomusic","music"))')
-  .replace('key.wasPressed()','key.consumeClick()')
+  .replace('String category="category.echomusic"','KeyMapping.Category category=KeyMapping.Category.register(net.minecraft.resources.Identifier.fromNamespaceAndPath("echomusic","music"))')
+  .replaceAll('.wasPressed()','.consumeClick()')
   .replaceAll('MinecraftClient','Minecraft')
   .replaceAll('getNetworkHandler()', 'getConnection()')
   .replace('getUuid()', 'getUUID()')
@@ -103,7 +105,7 @@ function modern(s,k){
   .replace('RenderSystem.enableBlend();RenderSystem.defaultBlendFunc();','').replace('RenderSystem.disableBlend();','')
   .replace('RenderSystem.setShaderColor(1,1,1,a);', 'int tint=(Math.round(255*a)<<24)|0xffffff;')
   .replace('RenderSystem.setShaderColor(1,1,1,1);','')
-  .replace('ctx.drawTexture(id,left,top,w,h,0f,0f,tw,th,tw,th);','ctx.blit(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED,id,left,top,0f,0f,w,h,tw,th,tw,th,tint);');
+  .replace('ctx.drawTexture(id,left,top,w,h,u,0f,pixels,th,tw,th);','ctx.blit(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED,id,left,top,u,0f,w,h,pixels,th,tw,th,tint);');
  if(k>=264)s=s.replace('private DynamicTexture texture;', 'private NativeImage texture;\n    private com.mojang.renderpearl.api.textures.GpuTexture gpu;\n    private com.mojang.renderpearl.api.textures.GpuTextureView view;')
   .replace('texture=new DynamicTexture("EchoMusic",tw,th,false);','texture=new NativeImage(tw,th,false);')
   .replace('mc.getTextureManager().register(id,texture);','gpu=RenderSystem.getDevice().createTexture("EchoMusic",com.mojang.renderpearl.api.textures.GpuTexture.USAGE_COPY_DST|com.mojang.renderpearl.api.textures.GpuTexture.USAGE_TEXTURE_BINDING,com.mojang.renderpearl.api.GpuFormat.RGBA8_UNORM,tw,th,1,1);\n            view=RenderSystem.getDevice().createTextureView(gpu);\n            mc.getTextureManager().registerProvider(id,new ExternalTextureProvider(new TextureResources(gpu,view,RenderSystem.getSamplerCache().getClampToEdge(com.mojang.renderpearl.api.textures.FilterMode.LINEAR))));')
@@ -117,7 +119,7 @@ async function build(v){
  const meta=require(dir+'/target.json'),[major,minor,patch=0]=v.split('.').map(Number);
  const modernGame=major>=26,k=modernGame?260+minor:minor*10+patch;
  const jvm=meta.java;
- const cp=[...(modernGame?['client.jar','modules.jar']:['named.jar','api.jar']),work+'/jlayer.jar',matrix+'/annotations.jar',...jars].join(path.delimiter);
+ const cp=[...(modernGame?['client.jar','modules.jar']:['named.jar','api.jar']),work+'/jlayer.jar',work+'/flac.jar',work+'/aac.jar',matrix+'/annotations.jar',...jars].join(path.delimiter);
  const sources=[];
  for(const sub of ['generated','classes','resources'])fs.mkdirSync(dir+'/'+sub,{recursive:true});
  for(const name of files){
@@ -137,7 +139,7 @@ async function build(v){
   await command(dir,'java',['-XX:ActiveProcessorCount=3','-Xmx420m','-cp',remap,'net.fabricmc.tinyremapper.Main','classes','prod.jar','map.tiny','named','intermediary','named.jar','api.jar','--ignoreConflicts']);
   fs.copyFileSync(dir+'/prod.jar',dest);
  }else await command(dir,'jar',['cfM',dest,'-C','classes','.']);
- await command(dir,'jar',['uf',dest,'-C','resources','.','-C',work+'/audio','javazoom',...['assets','LGPL-2.0.txt','THIRD-PARTY.txt'].flatMap(p=>['-C',assets,p])]);
+ await command(dir,'jar',['uf',dest,'-C','resources','.','-C',work+'/audio','javazoom','-C',work+'/audio','org/jflac','-C',work+'/audio','net/sourceforge/jaad',...['Apache-2.0.txt','assets','LGPL-2.0.txt','THIRD-PARTY.txt'].flatMap(p=>['-C',assets,p])]);
  return meta;
 }
 fs.mkdirSync(release,{recursive:true});

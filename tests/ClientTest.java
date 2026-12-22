@@ -126,11 +126,16 @@ public class ClientTest {
         state.addProperty("qualityLevels",1);fallback.response(state);
         int attempt=fallback.streamSeq;
         String preferred=packets.get(packets.size()-1).get("level").getAsString();
-        check(preferred.equals(Audio.externalDecoder()?"hires":"exhigh"),"request preferred playable quality");
+        check(preferred.equals("hires"),"request preferred playable quality");
         fallback.response(JsonParser.parseString("{\"op\":\"stream\",\"seq\":"+attempt+",\"error\":\"不可用\"}").getAsJsonObject());
         fallback.qualityDue=PlayerModel.now()-1;fallback.tick();
         String lowered=packets.get(packets.size()-1).get("level").getAsString();
-        check(lowered.equals(Audio.externalDecoder()?"lossless":"higher")&&fallback.prefs.quality==4,"fallback preserves quality preference");
+        check(lowered.equals("lossless")&&fallback.prefs.quality==4,"fallback preserves quality preference");
+        var rejected=new JsonObject();rejected.addProperty("op","stream");rejected.addProperty("seq",fallback.streamSeq);
+        rejected.addProperty("error","网易云限制请求（-460）");fallback.response(rejected);
+        fallback.qualityDue=PlayerModel.now()-1;fallback.tick();
+        check(packets.get(packets.size()-1).get("level").getAsString().equals("exhigh"),"avoid retrying a restricted high quality endpoint");
+        check(fallback.prefs.quality==4,"provider restriction preserves the chosen quality");
         var images=new ArrayList<JsonObject>();
         var updates=new java.util.concurrent.ConcurrentLinkedQueue<Runnable>();
         var gallery=new PlayerModel(images::add,updates::add);
@@ -149,6 +154,55 @@ public class ClientTest {
             else Thread.sleep(20);
         }
         check(gallery.cover!=null&&gallery.cover.getWidth()==8,"decode relayed cover");
+        var reference=java.nio.file.Path.of("build/fabric/reference.pcm");
+        if(java.nio.file.Files.exists(reference)){
+            try(var in=FlacStream.open(new FileInputStream("build/fabric/reference.flac"))){
+                check(in.getFormat().getSampleRate()==192000&&in.getFormat().getSampleSizeInBits()==24,"studio format");
+                check(Arrays.equals(in.readAllBytes(),java.nio.file.Files.readAllBytes(reference)),"lossless reference comparison");
+                System.out.println("PASS 192 kHz / 24-bit stereo FLAC PCM byte comparison");
+            }
+        }
+        for(String type:new String[]{"flac","m4a"}){
+            var builtin=new Audio();var samples=new AtomicInteger();builtin.sync(0,false);
+            try(InputStream in=new FileInputStream("build/fabric/tone."+type)){
+                builtin.decodeMedia(in,0,(pos,count)->{
+                    check(builtin.signal.startsWith(type.equals("flac")?"FLAC":"AAC"),"internal "+type);
+                    samples.addAndGet(count);
+                    if(pos>650){System.out.println("PASS built-in "+builtin.signal);builtin.stop();}
+                },type);
+            }
+            check(samples.get()>30000,"PCM from built-in "+type);
+        }
+        var dsp=new SoundStage(48000);var flat=new Settings();
+        byte[] pulse=new byte[48000];pulse[24001]=100;
+        var shaped=pulse.clone();dsp.process(shaped,shaped.length,2,flat);
+        check(Arrays.equals(pulse,shaped),"bypass is transparent");
+        flat.direction=1;flat.space=100;flat.room=50;dsp.process(shaped,shaped.length,2,flat);
+        check(shaped[24003]!=0&&shaped[24115]!=0,"stereo widening and delayed crossfeed");
+        var player=new PlayerModel(msg->{},Runnable::run);
+        player.response(state);player.prefs.direction=2;player.prefs.space=80;player.prefs.room=30;
+        var layout=new Art(player);
+        var capsule=new BufferedImage(490,108,BufferedImage.TYPE_INT_ARGB);
+        layout.island(capsule,1);ImageIO.write(capsule,"png",new File("build/fabric/island.png"));
+        player.page("studio");layout.menu(im,0,0);ImageIO.write(im,"png",new File("build/fabric/studio.png"));
+        player.prefs.bearing=Math.PI/2;
+        var stage=new SoundStage(48000);
+        var pan=new byte[96000];for(int i=1;i<pan.length;i+=2)pan[i]=22;
+        stage.process(pan,pan.length,2,player.prefs);
+        check(pan[95999]>pan[95997],"fixed stage attenuates the far ear");
+        for(int style=0;style<5;style++){
+            player.prefs.islandStyle=style;
+            layout.island(capsule,0);layout.island(capsule,.42);layout.island(capsule,1);
+        }
+        player.page("appearance");layout.menu(im,0,0);layout.click(635,104);
+        check(player.prefs.layout==1,"SPlayer layout selector");
+        player.page("home");layout.menu(im,0,0);
+        check(layout.click(143,427)&&player.screen.equals("settings"),"SPlayer settings target");
+        layout.menu(im,0,0);check(layout.click(815,38)&&player.screen.equals("appearance"),"appearance entry");
+        for(int i=0;i<4;i++){layout.speed(i,999);layout.speed(i,20);}
+        check(player.prefs.pageSpeed==30&&player.prefs.expandSpeed==40,"independent speed ranges");
+        PageMotion.captureRoute(snapshot,.5,1,g->{g.setColor(java.awt.Color.GREEN);g.fillRect(0,0,8,8);});
+        check(snapshot.getRGB(6,2)==java.awt.Color.GREEN.getRGB()&&snapshot.getRGB(1,2)!=snapshot.getRGB(6,2),"interrupted slide retains both panes");
         var sound=new Audio();
         var frames=new AtomicInteger();var last=new AtomicInteger();
         sound.sync(1500,false);

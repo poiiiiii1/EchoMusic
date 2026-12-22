@@ -37,13 +37,21 @@ foreach($target in ($targets | Sort-Object { [version]($_.Name+$(if($_.Name.Spli
 }
 Copy-Item -LiteralPath "dist\EchoMusic-$serverVersion.jar" -Destination "$package\server\plugins" -Force
 Copy-Item -LiteralPath README.md -Destination "$package\README.md" -Force
-Copy-Item -LiteralPath @('fabric\resources\LGPL-2.0.txt','fabric\resources\THIRD-PARTY.txt') -Destination "$package\licenses" -Force
+Copy-Item -LiteralPath @('fabric\resources\Apache-2.0.txt','fabric\resources\LGPL-2.0.txt','fabric\resources\THIRD-PARTY.txt') -Destination "$package\licenses" -Force
 $sources="$pwd\build\fabric\jlayer-sources.jar"
 if(!(Test-Path -LiteralPath $sources)){
  curl.exe -fsSL --retry 2 -o $sources 'https://repo.maven.apache.org/maven2/javazoom/jlayer/1.0.1/jlayer-1.0.1-sources.jar'
  if($LASTEXITCODE){throw 'Could not download JLayer source distribution'}
 }
 Copy-Item -LiteralPath $sources -Destination "$package\licenses" -Force
+foreach($lib in @('org/jflac/jflac-codec/1.5.2/jflac-codec-1.5.2','com/tianscar/javasound/jaad/0.9.4/jaad-0.9.4')){
+ $name=($lib.Split('/')[-1])+'-sources.jar'
+ if(!(Test-Path "build/fabric/$name")){
+  curl.exe -fsSL --retry 2 -o "build/fabric/$name" "https://repo.maven.apache.org/maven2/$lib-sources.jar"
+  if($LASTEXITCODE){throw "Could not download $name"}
+ }
+ Copy-Item -LiteralPath "build/fabric/$name" -Destination "$package/licenses" -Force
+}
 $lines | Set-Content "$package\版本清单.md" -Encoding utf8NoBOM
 Compress-Archive -LiteralPath $package -DestinationPath "$package.zip" -CompressionLevel Optimal -Force
 Get-Item -LiteralPath "$package.zip" | Select-Object Name,Length

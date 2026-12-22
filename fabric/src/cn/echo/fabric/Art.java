@@ -122,7 +122,7 @@ final class Art {
         return -1;
     }
     boolean click(int x,int y){
-        int i=clickTarget(x,y);
+        mouseX=x;int i=clickTarget(x,y);
         if(i<0)return false;
         hits.get(i).onClick.run();m.dirty++;
         return true;
@@ -189,6 +189,14 @@ final class Art {
         g.setClip(clip);
         g.setPaint(new GradientPaint(0,0,alpha(WHITE,m.prefs.dark()?81:245),W,H,alpha(WHITE,26)));
         g.draw(new RoundRectangle2D.Double(.65,.65,W-1.3,H-1.3,arc,arc));
+        if(m.prefs.layout==1){
+            g.clip(new RoundRectangle2D.Float(0,0,W,H,arc,arc));
+            round(0,0,W,H,0,alpha(surface,223));
+            round(0,0,197,521,0,alpha(field,136));
+            round(196,0,1,522,0,alpha(muted,35));
+            round(0,521,W,99,0,alpha(surface,242));round(0,521,W,1,0,alpha(muted,41));
+            g.setClip(clip);
+        }
         sidebar();footer();
         glass(945,20,38,34,11,surface,m.prefs.dark()?142:208);
         g.setColor(color(muted));g.setStroke(new BasicStroke(1.7f,BasicStroke.CAP_ROUND,BasicStroke.JOIN_ROUND));
@@ -200,12 +208,24 @@ final class Art {
         int titleX=m.screen.equals("playlist")?309:224;
         strong(heading(),titleX,47,907-titleX,25,ink);
         if(m.screen.equals("home")){
+            if(m.prefs.layout==1){
+                round(388,20,221,34,17,alpha(field,211));icon("search",404,29,tint);
+                label("搜索歌曲或歌单",431,42,165,14,muted);hit(388,20,221,34,()->m.page("search"));
+                button(622,20,128,34,"发现音乐",false,()->m.explore(0));
+                button(763,20,158,34,"音效与声场",false,()->m.page("studio"));
+            }else{
+            button(541,20,114,34,"发现音乐",false,()->m.explore(0));
+            button(666,20,126,34,"空间音效",false,()->m.page("studio"));
             button(805,20,125,34,m.solo?"耳机模式":"全服同步",false,()->m.page("playback"));
+            }
         }
         switch(m.screen){
+            case "appearance": appearance();break;
             case "login": account();break;
             case "settings": settings();break;
             case "playback": playback();break;
+            case "studio": studio();break;
+            case "explore": explore();break;
             case "lyrics": lyricsPage();break;
             case "comments": commentsPage();break;
             case "queue": songPage(m.queue,false,false);break;
@@ -244,16 +264,47 @@ final class Art {
             case "library":return "我的歌单";
             case "playlist":return m.library.selected==null?"歌单":m.library.selected.name;
             case "history":return "最近播放";
+            case "appearance":return "界面与动画";
             case "settings":return "外观与歌词";
             case "playback":return "播放设置";
+            case "studio":return "空间音效";
+            case "explore":return "发现音乐";
             case "lyrics":return "歌词";
             case "comments":return m.expandedComment==null?"歌曲评论":"评论详情";
             case "login":return "网易云音乐账号";
-            default:return m.track==null?"发现音乐":"正在播放";
+            default:return "为你推荐";
         }
     }
     private void sidebar(){
-        glass(19,19,180,496,20,surface,m.prefs.dark()?81:170);
+        if(m.prefs.layout==1){
+            round(28,23,32,32,16,color(accent));wave(35,39,WHITE,2);
+            strong("Echo Music",70,46,124,18,ink);
+            label("在线音乐",34,85,121,12,muted);
+            nav("home","为你推荐",95);nav("search","搜索",133);nav("lyrics","正在播放",171);
+            label("我的音乐",34,232,115,12,muted);
+            nav("library","我的歌单",243);nav("history","最近播放",281);nav("queue","全服队列",319);
+            round(33,368,134,1,0,alpha(muted,42));
+            nav("playback","播放设置",378);nav("settings","外观与歌词",417);
+            nav("login",m.logged?m.nick:"扫码登录",464);
+            if(m.logged&&!m.tier.isEmpty())strong(m.tier,130,487,49,11,memberColor());
+            return;
+        }
+        if(m.prefs.layout==2){
+            glass(17,18,181,498,19,surface,202);
+            cover(29,30,68,12);
+            strong("回声",108,57,80,20,ink);
+            label(m.solo?"耳机模式":"全服同步",108,82,80,13,tint);
+            nav("home","播放中心",116);nav("search","搜索",156);nav("library","我的歌单",196);
+            nav("queue","全服队列",236);nav("lyrics","歌词",276);nav("history","最近播放",316);
+            nav("playback","播放设置",376);nav("settings","外观与歌词",416);nav("login",m.logged?m.nick:"扫码登录",458);
+            if(m.logged&&!m.tier.isEmpty())strong(m.tier,130,481,49,11,memberColor());
+            return;
+        }
+        glass(19,19,180,496,24,surface,m.prefs.dark()?100:185);
+        if(!m.prefs.blocks()){
+            Shape orig=g.getClip();g.clip(new RoundRectangle2D.Float(19,19,180,496,48,48));
+            haze(38,28,166,m.prefs.hue(0));haze(172,507,110,m.prefs.hue(2));g.setClip(orig);
+        }
         if(m.prefs.blocks()){
             Landscape.cube(g,52,52,19,0xb2e971,0x56a658);
         }else{
@@ -262,10 +313,11 @@ final class Art {
             g.setColor(alpha(WHITE,72));g.drawRoundRect(35,37,32,32,19,19);
             wave(42,53,WHITE,2);
         }
-        strong("回声",78,62,85,24,ink);
+        strong("回声",78,60,65,23,ink);
+        strong("ECHO",137,58,51,11,tint);
         fill(37,90,7,7,4,m.connected?0x25b686:0x9e8e9e);
         label(m.connected?(m.solo?"耳机模式":"全服同步"):"连接中",51,98,129,13,muted);
-        nav("home","音乐首页",118);
+        nav("home","为你推荐",118);
         nav("search","搜索",160);
         nav("library","我的歌单",202);
         nav("queue","全服队列",244);
@@ -289,7 +341,10 @@ final class Art {
         hit(29,y,158,36,()->m.page(key));
     }
     private String navTarget(){
-        if(m.screen.equals("playlist"))return m.library.from;
+        if(m.screen.equals("appearance"))return "settings";
+        if(m.screen.equals("studio"))return "playback";
+        if(m.screen.equals("explore"))return "home";
+        if(m.screen.equals("playlist"))return m.library.from.equals("explore")?"home":m.library.from;
         if(m.screen.equals("comments"))return "lyrics";
         return m.screen;
     }
@@ -389,37 +444,152 @@ final class Art {
         backdropImage=new ConvolveOp(new Kernel(1,7,weights),ConvolveOp.EDGE_NO_OP,null).filter(horizontal,null);
         return backdropImage;
     }
+    private void alternateHome(){
+        boolean classic=m.prefs.layout==2;
+        Library.Page<Library.Playlist> page=m.library.recommended;
+        if(classic){
+            glass(220,69,765,442,24,surface,170);
+            cover(242,95,275,21);
+            hit(242,95,275,275,()->m.page(m.track==null?"search":"lyrics"));
+            strong(m.track==null?"回声电台":m.track.name(),244,406,279,24,ink);
+            label(m.track==null?"搜索一首歌开始播放":m.track.artist(),244,431,279,14,muted);
+            button(244,452,128,36,m.track==null?"搜索":m.audio.paused?"继续播放":"暂停",true,m::playPause);
+            button(383,452,133,36,m.track==null?"排行榜":"歌曲评论",false,()->{if(m.track==null)m.explore(1);else m.page("comments");});
+            strong("推荐歌单",550,117,175,21,ink);
+            button(839,92,117,35,"查看全部",false,()->m.explore(0));
+            for(int i=0;i<Math.min(4,page.rows.size());i++){
+                Library.Playlist list=page.rows.get(i);int y=145+74*i;
+                tile(m.playlistCover(list),551,y,59,10,accent);
+                strong(list.name,624,y+23,325,16,ink);
+                label(list.count+" 首歌曲",624,y+46,285,13,muted);
+                hit(546,y-3,410,66,()->m.openPlaylist(list));
+            }
+            button(550,452,128,36,"每日推荐",false,()->m.explore(2));
+            button(690,452,126,36,"私人 FM",false,()->m.explore(3));
+            button(829,452,128,36,"我喜欢",false,()->m.explore(4));
+        }else{
+            String[] names={"每日推荐","私人 FM","排行榜"};
+            String[] captions={"每天都有新声音","听你喜欢的歌","正在流行"};
+            for(int i=0;i<3;i++){
+                final int choice=i;int x=221+i*257;
+                Shape old=g.getClip();
+                Shape tile=new RoundRectangle2D.Float(x,77,245,135,radius(30),radius(30));
+                g.clip(tile);
+                int hue=m.prefs.hue(i);
+                g.setPaint(new GradientPaint(x,187,color(mix(hue,0x101425,.62)),x+238,77,color(hue)));
+                g.fill(tile);
+                g.setStroke(new BasicStroke(1.4f));
+                for(int j=0;j<14;j++){
+                    int r=18+j*5;g.setColor(alpha(WHITE,86-j*4));
+                    if(i==0)g.drawRoundRect(x+199-r,184-r,r*2,r*2,r/2,r/2);
+                    else if(i==1)g.drawOval(x+196-r,179-r,r*2,r*2);
+                    else round(x+113+j*11,116+(13-j)*7,6,106,3,alpha(WHITE,96));
+                }
+                g.setClip(old);
+                strong(names[i],x+19,121,185,23,WHITE);label(captions[i],x+20,148,164,14,0xf8f5ff);
+                round(x+20,165,30,30,15,alpha(WHITE,219));g.setColor(color(mix(hue,0, .35)));
+                g.fillPolygon(new int[]{x+32,x+32,x+42},new int[]{174,186,180},3);
+                hit(x,77,245,135,()->m.explore(choice==2?1:choice+2));
+            }
+            strong("推荐歌单  ›",222,253,240,20,ink);hit(220,222,180,39,()->m.explore(0));
+            button(849,226,132,34,"热门播客",false,()->m.explore(6));
+            for(int i=0;i<Math.min(5,page.rows.size());i++){
+                Library.Playlist list=page.rows.get(i);int x=222+154*i;
+                tile(m.playlistCover(list),x,273,139,12,accent);
+                wrap(list.name,x+1,437,138,14,ink,2);
+                label(list.count+" 首",x+1,482,131,12,muted);
+                hit(x,272,139,216,()->m.openPlaylist(list));
+            }
+        }
+        if(page.rows.isEmpty()){
+            int x=classic?560:255;
+            label(page.request!=0?"读取中…":page.error.isEmpty()?"暂无推荐":page.error,x,classic?236:344,312,15,muted);
+            if(page.request==0)button(x,classic?256:367,112,36,"重新获取",false,m::recommend);
+        }
+    }
     private void home(){
+        if(m.prefs.layout!=0){alternateHome();return;}
         boolean playing=m.track!=null,blocks=m.prefs.blocks();
-        Landscape.paint(g,m.prefs,220,68,765,218,0);
-        if(playing){
-            for(int d=5;d>0;d--)round(788-d,94+d*2,164+2*d,164,18,alpha(0x081021,24));
-            if(!blocks){
-                g.setColor(alpha(0x151528,243));g.fillOval(742,100,148,148);
-                g.setStroke(new BasicStroke(1));
-                for(int i=0;i<13;i++){
-                    int r=68-i*3;g.setColor(alpha(WHITE,i%4==1?57:18));g.drawOval(816-r,174-r,r*2,r*2);
+        Shape shell=new RoundRectangle2D.Float(220,68,765,218,radius(48),radius(48));
+        if(blocks)Landscape.paint(g,m.prefs,220,68,765,218,0);
+        else{
+            Shape original=g.getClip();g.clip(shell);
+            BufferedImage art=softCover();
+            g.setPaint(new GradientPaint(220,226,color(0x18182e),925,87,color(mix(accent,m.prefs.hue(1),.45))));
+            g.fill(shell);
+            if(art!=null){
+                g.drawImage(art,220,68,985,286,3,5,21,18,null);
+            }else{
+                for(int i=0;i<38;i++){
+                    g.setColor(alpha(WHITE,44-i));g.setStroke(new BasicStroke(1.2f));
+                    g.draw(new CubicCurve2D.Float(445,293+i*2,650,99-i*4,706,452-i*9,1005,128-i*2));
                 }
             }
-            cover(788,95,164,16);
-            hit(788,95,164,164,()->m.page("lyrics"));
+            g.setPaint(new LinearGradientPaint(220,68,985,236,new float[]{0,.52f,1},
+                new Color[]{alpha(0x101020,233),alpha(0x17132c,153),alpha(0x131327,18)}));
+            g.fill(shell);haze(877,193,265,m.prefs.hue(2));
+            g.setClip(original);
+            g.setColor(alpha(WHITE,90));g.draw(shell);
         }
-        round(246,89,116,26,13,alpha(0xffffff,32));
+        if(!blocks){
+            g.setPaint(new GradientPaint(755,84,color(0x454251),862,243,color(0x070711)));
+            g.fillOval(721,88,176,176);
+            g.setStroke(new BasicStroke(1));
+            for(int i=0;i<17;i++){
+                int r=83-i*3;g.setColor(alpha(WHITE,i%4==1?53:19));g.drawOval(809-r,176-r,r*2,r*2);
+            }
+            g.setColor(color(m.prefs.hue(1)));g.fillOval(778,145,62,62);
+        }
+        if(playing||!blocks){
+            for(int d=6;d>0;d--)round(781-d,91+d,171+2*d,171,18,alpha(0x081021,18));
+            if(playing){
+                cover(781,91,171,18);
+                hit(781,91,171,171,()->m.page("lyrics"));
+            }else{
+                BufferedImage preview=m.library.recommended.rows.isEmpty()?null:m.playlistCover(m.library.recommended.rows.get(0));
+                tile(preview,781,91,171,18,m.prefs.hue(1));
+                hit(781,91,171,171,()->m.explore(0));
+            }
+        }
+        round(246,89,128,26,13,alpha(WHITE,32));
         if(!split)wave(257,102,WHITE,2);
-        strong(playing?m.audio.paused?"暂停中":"正在收听":blocks?"方块电台":"回声电台",286,107,73,13,WHITE);
-        strong(playing?m.track.name():blocks?"在方块间听歌":"今天想听什么？",245,158,480,33,WHITE);
-        label(playing?m.track.artist():"搜索喜欢的音乐，或从推荐歌单开始",247,187,482,16,0xe7eefa);
-        if(playing)label(credit(),248,209,480,13,0xe2f9ff);
-        button(246,229,115,36,"搜索音乐",true,()->m.page("search"));
-        button(372,229,112,36,"我的歌单",false,()->m.page("library"));
-        if(playing)button(495,229,112,36,"歌曲评论",false,()->m.page("comments"));
-        glass(220,297,765,74,17,surface,m.prefs.dark()?165:206);
-        wave(241,334,tint,2);
-        if(!split)lyricBlock(272,307,581,53,0);
-        button(864,317,101,34,"完整歌词",false,()->m.page("lyrics"));
+        strong(playing?m.audio.paused?"暂停中":"正在收听":blocks?"方块电台":"回声电台",286,107,81,13,WHITE);
+        strong(playing?m.track.name():blocks?"在方块间听歌":"今天，听点什么？",245,157,467,33,WHITE);
+        label(playing?m.track.artist():"从每一天的推荐，听到属于你的歌",247,187,462,16,0xe7eefa);
+        if(playing)label(credit(),248,208,462,13,0xe2f9ff);
+        heroButton(246,"每日推荐",true,()->m.explore(2));
+        heroButton(362,"私人 FM",false,()->m.explore(3));
+        heroButton(478,playing?"歌曲评论":"排行榜",false,()->{if(playing)m.page("comments");else m.explore(1);});
+        heroButton(594,playing?(m.liked.contains(m.track.id())?"取消喜欢":"喜欢歌曲"):"热门播客",false,
+            ()->{if(playing)m.like();else m.explore(6);});
+        glass(220,297,765,74,20,surface,m.prefs.dark()?165:206);
+        if(playing){
+            wave(241,334,tint,2);
+            if(!split)lyricBlock(272,307,581,53,0);
+            button(864,317,101,34,"完整歌词",false,()->m.page("lyrics"));
+        }else{
+            String[] titles={"搜索音乐","我喜欢","我的歌单","听歌记录"};
+            for(int i=0;i<4;i++){
+                final int item=i;
+                int x=228+i*188;
+                round(x+15,315,39,39,14,alpha(m.prefs.hue(i%3),48));
+                icon(new String[]{"search","lyrics","library","history"}[i],x+26,326,tint);
+                strong(titles[i],x+65,340,109,16,ink);
+                if(i!=3)round(x+185,319,1,30,0,alpha(muted,42));
+                hit(x,302,183,62,()->{if(item==0)m.page("search");else if(item==2)m.page("library");else m.explore(item==1?4:5);});
+            }
+        }
         recommendPanel();
     }
+    private void heroButton(int x,String title,boolean main,Runnable task){
+        round(x,227,106,36,18,alpha(main?WHITE:0x121222,main?242:142));
+        g.setStroke(new BasicStroke(1));g.setColor(alpha(WHITE,89));
+        g.draw(new RoundRectangle2D.Float(x,227,106,36,radius(36),radius(36)));
+        center(title,x+4,250,98,14,main?0x242238:WHITE);hit(x,227,106,36,task);
+    }
     private void recommendPanel(){
+        label("查看全部  ›",891,400,90,14,tint);
+        hit(878,377,105,32,()->m.explore(0));
         strong("推荐歌单",224,400,190,18,ink);
         Library.Page<Library.Playlist> page=m.library.recommended;
         if(page.rows.isEmpty()){
@@ -445,14 +615,19 @@ final class Art {
         return m.solo?"私人播放":m.track.by()!=null&&!m.track.by().isEmpty()?"点歌人  "+m.track.by():"全服队列";
     }
     private void footer(){
-        glass(19,527,970,73,19,surface,m.prefs.dark()?220:237);
+        if(m.prefs.layout!=1)glass(19,527,970,73,25,surface,m.prefs.dark()?229:241);
+        if(m.prefs.layout!=1&&!m.prefs.blocks()&&m.cover!=null){
+            Shape before=g.getClip();g.clip(new RoundRectangle2D.Float(19,527,970,73,50,50));
+            g.setComposite(AlphaComposite.SrcOver.derive(.105f));g.drawImage(softCover(),19,527,989,600,4,7,20,17,null);
+            g.setComposite(AlphaComposite.SrcOver);g.setClip(before);
+        }
         cover(34,540,46,10);
         String title=m.track==null?"回声播放器":m.track.name();
         strong(title,92,558,209,17,ink);
         label(m.track==null?m.hint():m.track.artist()+"  ·  "+credit(),92,580,209,12,muted);
         if(m.track!=null)hit(29,534,275,56,()->m.page("lyrics"));
-        button(325,537,85,33,m.solo?"最近播放":m.muted?"恢复收听":"本机静音",false,
-            m.solo?()->m.page("history"):m::toggleSound);
+        button(325,537,85,33,m.solo?"上一首":m.muted?"恢复收听":"本机静音",false,
+            m.solo?()->m.advance(-1,false):m::toggleSound);
         boolean paused=m.track==null||m.audio.paused||m.muted||!m.audio.playing;
         round(477,530,49,48,24,alpha(accent,m.prefs.dark()?76:49));
         if(m.prefs.blocks())glass(480,532,43,43,0,accent,255);
@@ -465,12 +640,11 @@ final class Art {
         if(paused)g.fillPolygon(new int[]{495,495,511},new int[]{543,562,552},3);
         else{fill(494,544,5,16,2,WHITE);fill(504,544,5,16,2,WHITE);}
         hit(480,531,43,43,m::playPause);
-        button(590,537,96,33,m.solo?"搜索选歌":m.owner()?"下一首":"投票切歌",false,
-            m.solo?()->m.page("search"):m::skip);
+        button(590,537,96,33,m.solo||m.owner()?"下一首":"投票切歌",false,m::skip);
+        if(m.solo&&m.track!=null)hit(PROGRESS_X,578,PROGRESS_W,19,()->m.seek((mouseX-PROGRESS_X)/(double)PROGRESS_W));
         round(PROGRESS_X,PROGRESS_Y,PROGRESS_W,3,1,alpha(tint,m.prefs.dark()?49:38));
         if(!split)label(clockText(),705,591,106,11,muted);
-        String quality=m.qualityLabel();
-        if(!quality.isEmpty())label(quality,717,557,105,12,tint);
+        button(707,537,111,33,m.actualLabel(),false,()->m.page("playback"));
         label("音量 "+m.prefs.volume+"%",838,555,121,12,muted);
         fill(VOLUME_X,VOLUME_Y,VOLUME_W,4,2,field);
         int n=Math.round(m.prefs.volume*VOLUME_W/100f);
@@ -496,8 +670,9 @@ final class Art {
         String hint=m.library.searchPlaylists?"输入公开歌单名称":"输入歌名或歌手";
         label(m.query.isEmpty()?hint:m.query,240,146,606,16,m.query.isEmpty()?muted:ink);
         button(877,120,103,40,"搜索",true,m::search);
-        List<String> hints=m.suggestions;
+        List<String> hints=m.query.isEmpty()?m.trending:m.suggestions;
         int chipX=224;
+        if(m.query.isEmpty()&&!hints.isEmpty()){strong("热搜",225,191,50,14,tint);chipX=276;}
         for(String keyword:hints){
             int width=Math.min(164,38+keyword.codePointCount(0,keyword.length())*13);
             if(chipX+width>983)break;
@@ -508,6 +683,20 @@ final class Art {
             playlistRows(m.library.search,216);
             pageBar(m.library.search);
         }else songs(m.results,212,6,"输入关键词搜索歌曲",m.pending,false,false);
+    }
+    private void explore(){
+        Library lib=m.library;
+        switcher("discovery",220,68,765,39,Library.LABELS,lib.feed,m::explore);
+        Library.Page<?> page=lib.channel();
+        if(!m.logged&&lib.feed!=0&&lib.feed!=1&&lib.feed!=6){
+            empty("扫码登录，查看你的"+Library.LABELS[lib.feed],238);
+            button(528,270,150,38,"扫码登录",true,()->m.page("login"));return;
+        }
+        if(lib.lists())playlistRows(lib.collections,119);
+        else if(!page.error.isEmpty())empty(page.error,251);
+        else songs(lib.selections.rows,123,7,"暂时没有歌曲",page.request!=0,false,false);
+        button(806,21,121,34,lib.feed==3?"换一组":"刷新",false,()->m.browsePage(page.offset));
+        pageBar(page);
     }
     private void library(){
         if(!m.library.available){empty("服务器需更新后才能读取歌单",250);return;}
@@ -524,7 +713,8 @@ final class Art {
     private void playlist(){
         Library.Playlist list=m.library.selected;
         if(list==null){empty("返回搜索或我的歌单打开一份歌单",260);return;}
-        label(list.count+" 首歌曲"+(list.owner==null||list.owner.isEmpty()?"":"  ·  "+list.owner),225,85,700,15,muted);
+        label(list.count+(list.station?" 期节目":" 首歌曲")+(list.owner==null||list.owner.isEmpty()?"":"  ·  "+list.owner),225,85,510,15,muted);
+        if(m.library.extended)button(822,64,151,33,list.station?(list.subscribed?"取消订阅":"订阅播客"):(list.subscribed?"取消收藏":"收藏歌单"),false,m::collect);
         Library.Page<Song> page=m.library.tracks;
         if(!page.error.isEmpty())empty(page.error,250);
         else songs(page.rows,113,7,"歌单没有可显示的歌曲",page.request!=0,false,false);
@@ -541,8 +731,8 @@ final class Art {
             row(y);
             tile(m.playlistCover(list),230,y+5,36,7,accent);
             strong(list.name,276,y+20,532,16,ink);
-            label(list.count+" 首"+(list.owner==null||list.owner.isEmpty()?"":"  ·  "+list.owner),277,y+38,518,12,muted);
-            button(866,y+7,103,31,"打开",false,()->m.openPlaylist(list));
+            label(list.count+(list.station?" 期":" 首")+(list.owner==null||list.owner.isEmpty()?"":"  ·  "+list.owner),277,y+38,518,12,muted);
+            hit(225,y,626,44,()->m.openPlaylist(list));button(866,y+7,103,31,"打开",false,()->m.openPlaylist(list));
         }
     }
     private void pageBar(Library.Page<?> page){
@@ -569,6 +759,7 @@ final class Art {
             String detail=song.artist()+"  ·  "+time(song.ms());
             if(queued&&song.by()!=null)detail+="  ·  点歌人 "+song.by();
             label(detail,273,y+37,540,12,muted);
+            if(!queued)hit(225,y,622,44,()->m.pick(song));
             if(!queued)button(870,y+5,101,32,m.solo?"播放":"点歌",false,()->m.pick(song));
             else if(m.admin||m.me.equals(song.owner()))button(870,y+5,101,32,"撤回",false,()->m.action("remove",song.id()));
         }
@@ -589,6 +780,7 @@ final class Art {
         center(caption,228,y,742,17,muted);
     }
     private void lyricsPage(){
+        if(m.track!=null&&m.library.extended)button(758,20,161,34,m.liked.contains(m.track.id())?"取消喜欢":"喜欢歌曲",false,m::like);
         switcher("lyrics",222,69,480,35,Settings.MIX,m.prefs.lyricMix,this::mix);
         button(718,69,134,35,m.prefs.visible?"隐藏屏幕歌词":"显示屏幕歌词",false,()->m.lyrics(""));
         if(m.track!=null)button(863,69,116,35,"歌曲评论",false,()->m.page("comments"));
@@ -805,6 +997,13 @@ final class Art {
             String pair=m.paired(row);
             boolean active=i==idx;
             center(row.text(),x,at-(pair.isEmpty()?0:7),w,active?23:16,active?ink:muted);
+            if(active&&m.prefs.style==2&&m.track!=null){
+                double t=karaoke(row,i+1<rows.size()?rows.get(i+1).at():m.track.ms());
+                int width=g.getFontMetrics().stringWidth(fit(row.text(),w));
+                Shape before=g.getClip();g.clipRect(x+(w-width)/2,at-30,(int)(width*t),36);
+                center(row.text(),x,at-(pair.isEmpty()?0:7),w,23,tint);
+                g.setClip(before);
+            }
             if(!pair.isEmpty())labelCentered(pair,x,at+14,w,active?15:13,active?tint:muted);
         }
         g.setClip(clip);
@@ -817,7 +1016,38 @@ final class Art {
         return Math.pow(1-f,3);
     }
     private void mix(int i){m.prefs.lyricMix=i;m.saveSettings();}
+    private void appearance(){
+        Settings p=m.prefs;
+        button(790,20,139,34,"返回外观",false,()->m.page("settings"));
+        glass(220,70,766,446,20,surface,p.dark()?169:181);
+        String[] labels={"播放器风格","页面切换","窗口开关","灵动岛样式"};
+        for(int i=0;i<4;i++)label(labels[i],237,108+i*47,116,15,muted);
+        switcher("layout",355,85,610,36,Settings.LAYOUTS,p.layout,i->{p.layout=i;m.saveSettings();});
+        switcher("route",355,132,610,36,Settings.ROUTES,p.route,i->{p.route=i;if(i!=0&&p.motion==0)p.motion=1;m.saveSettings();});
+        switcher("opening",355,179,610,36,Settings.OPENINGS,p.opening,i->{p.opening=i;if(i!=0&&p.motion==0)p.motion=1;m.saveSettings();});
+        switcher("capsule",355,226,610,36,Settings.CAPSULES,p.islandStyle,i->{p.islandStyle=i;m.saveSettings();});
+        int[] values={p.pageSpeed,p.menuSpeed,p.expandSpeed,p.collapseSpeed};
+        String[] titles={"页面切换速度","窗口开关速度","灵动岛展开","灵动岛收起"};
+        for(int i=0;i<4;i++){
+            int y=294+i*39;
+            int width=(values[i]-(i<2?30:40))*465/(i<2?270:210);
+            label(titles[i],237,y+5,130,15,muted);
+            round(368,y-3,465,6,3,alpha(muted,45));fill(368,y-3,width,6,3,accent);
+            round(358+width,y-10,20,20,10,alpha(accent,75));fill(361+width,y-7,14,14,7,tint);
+            strong(String.format(Locale.ROOT,"%.2f ×",values[i]*.01),866,y+5,85,15,tint);
+        }
+        label("窗口缩放",237,483,114,15,muted);
+        switcher("adaptive",353,459,302,36,new String[]{"跟随游戏","自适应"},p.adaptive?1:0,i->{p.adaptive=i==1;m.saveSettings();});
+        button(760,459,197,36,p.motion==0?"开启动画":"关闭全部动画",false,()->{p.motion=p.motion==0?1:0;m.saveSettings();});
+    }
+    void speed(int row,int x){
+        Settings p=m.prefs;double fraction=Settings.unit((x-368)/465d);
+        int value=(int)Math.round(fraction*(row<2?270:210))+(row<2?30:40);
+        switch(row){case 0:p.pageSpeed=value;break;case 1:p.menuSpeed=value;break;case 2:p.expandSpeed=value;break;case 3:p.collapseSpeed=value;break;}
+        m.dirty++;
+    }
     private void settings(){
+        button(688,20,237,34,"界面风格 · 动画 · 灵动岛",true,()->m.page("appearance"));
         Settings p=m.prefs;
         glass(220,71,766,443,17,surface,m.prefs.dark()?115:149);
         strong("主题",237,97,200,16,ink);
@@ -843,10 +1073,12 @@ final class Art {
         button(547,399,166,36,"预览并拖动定位",true,()->m.page("position"));
         button(811,399,153,36,"恢复默认外观",false,()->{
             Settings defaults=new Settings();
-            defaults.quality=p.quality;defaults.volume=p.volume;
+            defaults.quality=p.quality;defaults.volume=p.volume;defaults.order=p.order;
+            defaults.space=p.space;defaults.room=p.room;defaults.direction=p.direction;defaults.bass=p.bass;defaults.treble=p.treble;
             m.prefs=defaults;m.saveSettings();
         });
-        label("外观设置按角色保存在本机",239,471,632,14,muted);
+        label("灵动岛  F9",238,483,101,15,muted);
+        switcher("island",342,459,622,36,Settings.ISLANDS,p.island,i->{p.island=i;m.saveSettings();});
     }
     private void lyricSlider(int y,String title,int value,int min){
         label(title,238,y+6,110,15,muted);
@@ -862,18 +1094,72 @@ final class Art {
         if(row==1)m.prefs.scale=60+v;else m.prefs.opacity=v;
         m.changed();
     }
+    private void studio(){
+        Settings p=m.prefs;
+        button(781,20,148,34,"播放与音质",false,()->m.page("playback"));
+        Shape shell=new RoundRectangle2D.Float(220,70,765,134,radius(40),radius(40));
+        g.setPaint(new GradientPaint(220,70,color(0x18162c),985,204,color(mix(accent,0x071a28,.55))));
+        g.fill(shell);
+        Shape old=g.getClip();g.clip(shell);
+        haze(844,133,213,p.hue(2));
+        for(int i=0;i<13;i++){
+            g.setStroke(new BasicStroke(1.3f));g.setColor(alpha(WHITE,32+i*6));
+            g.draw(new Ellipse2D.Double(818-i*13,120-i*4,74+i*26,28+i*8));
+        }
+        g.setClip(old);wave(845,134,WHITE,3);
+        strong(Settings.DIRECTION[p.direction],245,115,390,27,WHITE);
+        label(new String[]{"保留原始左右声道，可独立调节音色","用耳机听到更宽的左右声场","声源固定在当前朝向，转身时听感随之变化","声音每 18 秒环绕一周，戴耳机效果更明显"}[p.direction],246,148,451,15,0xe0e2fa);
+        label("本机实时处理   /   "+(m.audio.signal.isEmpty()?"等待音源":m.audio.signal),246,181,460,13,0xd1deeb);
+        switcher("stage",220,216,765,41,Settings.DIRECTION,p.direction,i->{
+            p.direction=i;if(i!=0&&p.space==0)p.space=76;m.saveSettings();
+        });
+        glass(220,270,765,242,19,surface,p.dark()?157:202);
+        String[] titles={"声场强度","空间混响","低音","高音"};
+        int[] values={p.space,p.room,p.bass,p.treble};
+        for(int i=0;i<4;i++){
+            int y=303+i*43,v=values[i],width=i<2?485*v/100:485*(v+6)/12;
+            label(titles[i],245,y+5,110,15,ink);
+            round(353,y-3,485,6,3,alpha(muted,45));
+            fill(353,y-3,width,6,3,i==0&&p.direction==0?muted:accent);
+            round(343+width,y-10,20,20,10,alpha(accent,75));fill(346+width,y-7,14,14,7,tint);
+            strong(i<2?v+"%":(v>0?"+":"")+v+" dB",868,y+5,89,15,tint);
+            hoverAreas.add(new Rectangle(343,y-13,504,26));
+        }
+        String[] names={"原声","清澈人声","现场","环绕影院"};
+        int[][] profiles={{0,0,0,0,0},{1,34,5,-2,3},{2,79,53,2,1},{3,88,31,4,2}};
+        for(int i=0;i<4;i++){
+            int[] v=profiles[i];
+            button(243+i*181,460,170,35,names[i],false,()->{
+                p.direction=v[0];p.space=v[1];p.room=v[2];p.bass=v[3];p.treble=v[4];m.saveSettings();
+            });
+        }
+    }
+    void adjust(int row,int x){
+        Settings p=m.prefs;
+        double value=Settings.unit((x-353)/485d);
+        switch(row){
+            case 0:p.space=(int)Math.round(100*value);if(p.space>0&&p.direction==0)p.direction=1;break;
+            case 1:p.room=(int)Math.round(100*value);break;
+            case 2:p.bass=(int)Math.round(12*value)-6;break;
+            case 3:p.treble=(int)Math.round(12*value)-6;break;
+        }
+        m.dirty++;
+    }
     private void playback(){
         glass(220,72,766,441,17,surface,m.prefs.dark()?133:162);
         if(!m.playback){empty("当前服务器需更新后才能使用播放设置",173);return;}
         strong("收听模式",239,111,224,19,ink);
         switcher("mode",240,126,723,39,new String[]{"全服同步","耳机模式"},m.solo?1:0,i->m.mode(i==1));
-        label(m.solo?"搜索结果和歌单歌曲只在你的客户端播放":"跟随服务器的队列、暂停状态和进度",240,191,719,14,muted);
+        label(m.solo?"当前页播放顺序":"跟随服务器的队列、暂停状态和进度",240,191,719,14,muted);
         strong("播放音质",239,233,230,19,ink);
         qualityGrid();
         String current=m.qualityLabel();
         if(m.qualityDue!=0||m.streamSeq!=0||m.soloSeq!=0)current="正在请求音源…";
         label(current.isEmpty()?"开始播放后显示实际音质":current,240,419,702,16,ink);
-        label(m.decoderHint(),240,452,702,14,muted);
+        label(m.decoderHint(),240,448,702,14,muted);
+        label(m.qualityReason,240,482,555,14,muted);
+        button(783,19,146,36,"空间音效",true,()->m.page("studio"));
+        if(m.solo)switcher("order",505,173,458,34,Settings.ORDERS,m.prefs.order,i->{m.prefs.order=i;m.saveSettings();});
         button(814,462,149,34,m.solo?"重新连接音源":"重新同步",false,m::requestAudio);
     }
     private void qualityGrid(){
@@ -947,6 +1233,94 @@ final class Art {
         text(s,x+1,y+1,w,sz,0x0c1420,true,centered);
         text(s,x,y,w,sz,rgb,true,centered);
     }
+    void miniPlayer(BufferedImage image,int hover,int preview){
+        start(image,532,196);palette();
+        if(m.track==null){g.dispose();return;}
+        Shape shell=new RoundRectangle2D.Float(3,3,526,188,radius(60),radius(60));
+        g.setPaint(new GradientPaint(0,0,alpha(mix(0x0b0c19,accent,.19),251),532,156,alpha(0x090a12,251)));
+        g.fill(shell);Shape before=g.getClip();g.clip(shell);
+        if(softCover()!=null){
+            g.setComposite(AlphaComposite.SrcOver.derive(.16f));g.drawImage(softCover(),0,0,532,194,3,6,21,19,null);
+            g.setComposite(AlphaComposite.SrcOver);
+        }
+        g.setClip(before);g.setColor(alpha(WHITE,84));g.draw(shell);
+        cover(21,20,74,18);
+        strong(m.track.name(),110,46,337,20,WHITE);
+        int idx=m.index();
+        label(idx<0?m.track.artist():m.displayedLines().get(idx).text(),110,76,348,16,0xe0e4fc);
+        int color=m.prefs.hue(2);
+        wave(477,51,color,3);
+        int progress=preview<0?(int)(480*m.position()/Math.max(1,m.track.ms())):preview;
+        round(24,107,480,5,3,alpha(WHITE,60));fill(24,107,progress,5,3,color);
+        if(m.solo)fill(19+progress,104,11,11,6,WHITE);
+        String[] titles={m.solo?"上一首":m.muted?"恢复":"静音",m.audio.paused||m.muted?"继续":"暂停",m.solo||m.owner()?"下一首":"投票切歌","歌词","打开"};
+        for(int i=0;i<5;i++){
+            int x=23+i*98;
+            round(x,131,89,39,19,alpha(i==1?color:WHITE,hover==i?105:i==1?67:27));
+            center(titles[i],x+3,156,83,16,WHITE);
+        }
+        g.dispose();
+    }
+    void island(BufferedImage image,double open){
+        palette();start(image,490,108);
+        int style=m.prefs.islandStyle;
+        int closed=style==1?215:style==0?282:310;
+        int w=closed+(int)Math.round((480-closed)*open),x=(490-w)/2,h=58+(int)Math.round(41*open);
+        int size=h-18,tx=x+size+22;
+        boolean paused=m.audio.paused||m.muted;
+        int highlight=m.prefs.hue(2);
+        for(int i=4;i>0;i--)round(x-i,5,w+i*2,h+i,30,alpha(0,13));
+        Shape shell=new RoundRectangle2D.Float(x,2,w,h,radius(56),radius(56));
+        g.setPaint(new GradientPaint(x,2,alpha(mix(0x080914,accent,.17),249),x+w,h,alpha(0x06070c,247)));
+        if(style==2)g.setPaint(new GradientPaint(x,2,alpha(mix(accent,0x172736,.71),197),x+w,h,alpha(0x243047,182)));
+        if(style==3)g.setPaint(new GradientPaint(x,0,color(0x15162b),x+w,h,color(mix(accent,0x101124,.55))));
+        g.fill(shell);
+        if(style==2){
+            g.setPaint(new GradientPaint(0,2,alpha(WHITE,96),0,h/2f,alpha(WHITE,0)));g.fill(shell);
+        }
+        g.setColor(alpha(WHITE,style==2?148:64));g.setStroke(new BasicStroke(1.2f));g.draw(shell);
+        cover(x+10,11,size,Math.min(size/2,21));
+        int idx=m.index();
+        String line=idx>=0?m.displayedLines().get(idx).text():m.track.artist();
+        String headline=paused?"已暂停  ·  "+m.track.name():m.track.name();
+        int width=x+w-tx-62,mid=8+h/2,offset=(int)Math.round(open*15);
+        if(open<1){
+            g.setComposite(AlphaComposite.SrcOver.derive((float)Settings.unit(1-open*2)));
+            strong(style==1?time(m.position()):style==0||idx<0||paused?headline:line,tx,mid,width,17,WHITE);
+        }
+        g.setComposite(AlphaComposite.SrcOver.derive((float)Settings.unit(open*2)));
+        strong(headline,tx,mid-offset-3,width,18,WHITE);
+        label(paused?m.track.artist():line,tx,mid+offset-4,width,15,0xd4d9ee);
+        g.setComposite(AlphaComposite.SrcOver);
+        int bar=x+w-tx-64;
+        if(style==4||open>.5){
+        round(tx,h-10,bar,3,2,alpha(WHITE,42));
+        fill(tx,h-10,(int)(bar*Settings.unit(m.position()/(double)Math.max(1,m.track.ms()))),3,2,highlight);
+        }
+        for(int i=0;i<5;i++){
+            double amplitude=paused?0:m.prefs.motion==0?.4:m.audio.level*(.62+.38*Math.cos(now()*.014+i*1.42));
+            int height=5+(int)(amplitude*25);
+            fill(x+w-45+i*6,h/2+2-height/2,4,height,2,mix(highlight,WHITE,i*.12));
+        }
+        g.dispose();
+    }
+    private double karaoke(Lyric line,long next){
+        int[] timing=line.words;
+        double at=m.position();
+        if(timing==null||timing.length<3)return Settings.unit((at-line.at())/Math.max(1,next-line.at()));
+        int previous=0;
+        FontMetrics fm=g.getFontMetrics();
+        for(int i=0;i+2<timing.length;i+=3){
+            int end=Math.max(previous,Math.min(line.text.length(),timing[i+2]));
+            if(at<timing[i]+timing[i+1]){
+                double part=Settings.unit((at-timing[i])/Math.max(1,timing[i+1]));
+                int a=fm.stringWidth(line.text.substring(0,previous)),b=fm.stringWidth(line.text.substring(0,end));
+                return Settings.unit((a+(b-a)*part)/Math.max(1,fm.stringWidth(line.text)));
+            }
+            previous=end;
+        }
+        return 1;
+    }
     void hud(BufferedImage image){
         Settings p=m.prefs;
         int height=p.height(),index=m.index(),highlight=p.colors()[9];
@@ -974,7 +1348,7 @@ final class Art {
             shadow(primary,14,mid,592,23,p.style==2?WHITE:highlight,true);
             if(p.style==2&&line!=null){
                 long end=index+1<rows.size()?rows.get(index+1).at():m.track.ms();
-                double t=Settings.unit((m.position()-line.at())/(double)Math.max(1,end-line.at()));
+                double t=karaoke(line,end);
                 int w=g.getFontMetrics().stringWidth(fit(primary,592));
                 Shape clip=g.getClip();g.clipRect((620-w)/2,0,(int)(w*t),height);
                 center(primary,14,mid,592,23,highlight);

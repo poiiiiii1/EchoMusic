@@ -2,7 +2,7 @@
 const {call,clean,fail,song,cdn}=require('./music.cjs');
 
 const pageSize=20;
-const playlistOps=new Set(['playlistSearch','library','playlistTracks','recommend']);
+const playlistOps=new Set(['explore','radioTracks','collect','uncollect','likeSong','unlikeSong','trending','playlistSearch','library','playlistTracks','recommend']);
 const validId=value=>/^[1-9]\d{0,14}$/.test(String(value??''));
 
 function summary(row) {
@@ -13,18 +13,20 @@ function summary(row) {
     owner:clean(row.creator?.nickname??row.copywriter,42),
     cover:cdn(row.coverImgUrl||row.picUrl),
     count:Math.min(100000,Math.max(0,Number(row.trackCount)||0)),
+    subscribed:row.subscribed===true,
     private:Number(row.privacy)===10
   };
 }
 
 function playlists(api,radio) {
   function clear(session) {
+    delete session.stations;
     delete session.libraryUser;
     delete session.playlistAccess;
     delete session.recommendations;
   }
 
-  async function request(session,player,{op,q,id,offset=0}) {
+  async function request(session,player,{op,q,id,kind,offset=0}) {
     if(!Number.isInteger(offset)||offset<0||offset>20000||offset%pageSize!==0)fail('无效的歌单页码');
     const epoch=session.epoch;
     const ensureSession=()=>{
@@ -33,6 +35,106 @@ function playlists(api,radio) {
     const account=session.cookie?{cookie:session.cookie}:{};
     const fallback={offset,more:false,playlists:[]};
 
+    const limit=pageSize;
+    const signed=()=>{if(!session.cookie)fail('此功能需要扫码登录网易云音乐');};
+    const invoke=async(method,options)=>{
+      const {body}=await call(api,method,options);
+      ensureSession();
+      if(body.code!=null&&Number(body.code)!==200)fail('网易云暂时无法完成此操作 · '+Number(body.code));
+      return body;
+    };
+    function tracks(rows,more){
+      const songs=(Array.isArray(rows)?rows:[]).slice(0,limit).filter(Boolean).map(song).filter(track=>radio.cache(track));
+      return {songs,offset,more:Boolean(more)};
+    }
+    if(op==='trending'){
+      radio.limit(player,op,3000);
+      const body=await invoke('search_hot_detail',{});
+      return {keywords:(body.data||[]).slice(0,10).map(row=>clean(row.searchWord,30)).filter(Boolean)};
+    }
+    if(op==='likeSong'||op==='unlikeSong'){
+      signed();
+      if(!validId(id)||!radio.songs.has(id))fail('请先播放一首歌');
+      radio.limit(player,'likeSong',1000);
+      const add=op==='likeSong';
+      await invoke('like',{...account,id,like:String(add)});
+      return {message:add?'已添加到我喜欢的音乐':'已移出我喜欢的音乐'};
+    }
+    if(op==='collect'||op==='uncollect'){
+      signed();
+      const station=kind==='radio',add=op==='collect',t=add?1:2;
+      if(!validId(id)||!(station?session.stations:session.playlistAccess)?.has(id))fail('请重新打开列表');
+      radio.limit(player,'collect',1000);
+      if(station)await invoke('dj_sub',{rid:id,t,...account});
+      else await invoke('playlist_subscribe',{id,t,...account});
+      return {message:station?(add?'已订阅播客':'已取消订阅'):(add?'已收藏歌单':'已取消收藏')};
+    }
+    if(op==='radioTracks'){
+      if(!session.stations?.has(id))fail('请重新打开电台');
+      radio.limit(player,op,600);
+      const b=await invoke('dj_program',{rid:id,offset,limit,...account});
+      return tracks((b.programs||[]).filter(p=>p.mainSong).map(p=>({
+        ...p.mainSong,name:p.name||p.mainSong.name,coverUrl:p.coverUrl,dt:p.duration||p.mainSong.duration,
+        ar:[{name:p.dj?.nickname||p.radio?.name||'播客'}]
+      })),b.more||offset+limit<Number(b.count));
+    }
+    if(op==='explore'){
+      radio.limit(player,'explore:'+clean(kind,18),850);
+      if(!['ranks','radio','picks'].includes(kind))signed();
+      switch(kind){
+        case 'daily': {
+          const b=await invoke('recommend_songs',account);
+          const rows=b.data?.dailySongs||b.recommend||[];
+          return tracks(rows.slice(offset),rows.length>offset+limit);
+        }
+        case 'fm': {
+          const b=await invoke('personal_fm',account);
+          return tracks(b.data,false);
+        }
+        case 'recent': {
+          const b=await invoke('record_recent_song',{limit:100,...account});
+          const rows=b.data?.list||[];
+          return tracks(rows.slice(offset).map(row=>row.data),rows.length>offset+limit);
+        }
+        case 'liked': {
+          const profile=await invoke('user_account',account);
+          const uid=profile.profile?.userId??profile.account?.id??profile.data?.profile?.userId;
+          if(!validId(uid))fail('读取账户失败，请重新扫码');
+          const b=await invoke('likelist',{uid,...account});
+          const ids=(b.ids||[]).slice(offset,offset+limit).filter(validId);
+          if(!ids.length)return tracks([],false);
+          const details=await invoke('song_detail',{ids:ids.join(','),...account});
+          return tracks(details.songs,offset+limit<b.ids.length);
+        }
+        case 'radio':case 'subscriptions':{
+          const sub=kind==='subscriptions';
+          const b=await invoke(sub?'dj_sublist':'dj_hot',{offset,limit,...account});
+          const stations=session.stations??=new Map();
+          const playlists=(b.djRadios||[]).slice(0,limit).map(r=>({
+            ...summary(r),owner:clean(r.dj?.nickname??r.category,40),count:Number(r.programCount)||0,
+            station:true,subscribed:sub||!!r.subed
+          })).filter(item=>item.id);
+          for(const list of playlists){
+            stations.set(list.id,list);
+            if(stations.size>200)stations.delete(stations.keys().next().value);
+          }
+          return {offset,more:b.hasMore??b.more??(playlists.length===limit),playlists};
+        }
+        case 'ranks':case 'picks':{
+          const chart=kind==='ranks';
+          const b=await invoke(chart?'toplist':session.cookie?'recommend_resource':'personalized',{limit:30,...account});
+          const rows=b.list||b.recommend||b.result||[];
+          const playlists=rows.slice(offset,offset+limit).map(summary).filter(x=>x&&!x.private);
+          const access=session.playlistAccess??=new Map();
+          for(const list of playlists){
+            access.set(list.id,{list,mine:!!access.get(list.id)?.mine});
+            if(access.size>200)access.delete(access.keys().next().value);
+          }
+          return {playlists,offset,more:rows.length>offset+limit};
+        }
+        default:fail('未知的发现栏目');
+      }
+    }
     if(op==='playlistTracks'){
       const entry=session.playlistAccess?.get(String(id));
       if(!entry)fail('请先打开搜索结果或我的歌单');
@@ -90,7 +192,7 @@ function playlists(api,radio) {
   }
 
   function cover(session,id) {
-    return session.playlistAccess?.get(id)?.list.cover;
+    return session.playlistAccess?.get(id)?.list.cover||session.stations?.get(id)?.cover;
   }
   return {clear,handles:op=>playlistOps.has(op),request,cover};
 }

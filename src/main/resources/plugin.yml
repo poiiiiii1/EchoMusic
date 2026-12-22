@@ -1,5 +1,5 @@
 name: EchoMusic
-version: 3.4.0
+version: 3.5.0
 main: cn.echo.music.EchoMusic
 api-version: '1.16'
 description: 回声 · 网易云音乐共享点歌台

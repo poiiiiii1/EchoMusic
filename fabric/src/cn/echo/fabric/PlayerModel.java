@@ -15,7 +15,7 @@ final class PlayerModel {
         String id(){return id;} String name(){return name;} String artist(){return artist;}
         String by(){return by;} String owner(){return owner;} int ms(){return ms;} int fee(){return fee;}
     }
-    static final class Lyric { int at; String text; int at(){return at;} String text(){return text;} }
+    static final class Lyric { int at; int[] words; String text; int at(){return at;} String text(){return text;} }
     static final class Comment { String author,text; long likes,time; }
     private static final Gson gson=new Gson();
     private final Consumer<JsonObject> sender;
@@ -49,13 +49,24 @@ final class PlayerModel {
     private int attempted=-1, nextQuality=-1,coverSeq;
     private String qualityFailure="",coverUrl="";
     private boolean readingMedia;
-    String actualLevel="";
+    String actualLevel="",qualityReason="";
+    private int hotSeq,mutationSeq;
+    List<String> trending=Collections.emptyList();
+    private List<Song> personalList=Collections.emptyList();
+    private String pendingMutation="";
+    private Library.Playlist pendingList;
+    private String pendingId="";
+    final Set<String> liked=new HashSet<>();
+    private void clearAccount(){
+        library.clear();history.clear();personalList=Collections.emptyList();liked.clear();
+        mutationSeq=0;pendingList=null;pendingId=pendingMutation="";
+    }
     List<String> suggestions=Collections.emptyList();
     String soloTarget="";
     Settings prefs=new Settings();
     private Path preferenceFile;
     void loadSettings(Path file){preferenceFile=file;prefs=Settings.load(file);audio.volume=prefs.volume/100f;changed();}
-    void changed(){lyrics=prefs.visible?(prefs.style==1?1:2):0;dirty++;}
+    void changed(){audio.settings=prefs;lyrics=prefs.visible?(prefs.style==1?1:2):0;dirty++;}
     void saveSettings(){
         changed();
         try{prefs.save(preferenceFile);}catch(IOException e){notice("设置写入失败，本次游戏仍有效");}
@@ -80,7 +91,9 @@ final class PlayerModel {
         for(int i=0;i<args.length;i+=2)d.addProperty(args[i],args[i+1]);
         sender.accept(d);return request;
     }
+    private String lastSignal="";
     void tick(){
+        if(!lastSignal.equals(audio.signal)){lastSignal=audio.signal;dirty++;}
         long ms=now();
         if(connected){
             if(commentDue&&ms>=nextCommentRequest)sendComments();
@@ -111,10 +124,12 @@ final class PlayerModel {
             }
             if(solo&&track!=null&&!audio.paused&&audio.target()>=track.ms){
                 audio.stop();audio.sync(track.ms,true);dirty++;
+                if(soloSeq==0&&qualityDue==0)advance(1,true);
             }
         }
     }
     String pageId(){
+        if(screen.equals("explore"))return screen+library.feed;
         if(!screen.equals("comments"))return screen;
         if(expandedComment!=null)return "detail-"+comments.rows.indexOf(expandedComment);
         return (hotComments?"hot-":"latest-")+comments.offset;
@@ -125,6 +140,7 @@ final class PlayerModel {
         }
         if(screen.equals("login")&&!value.equals("login"))cancelQr();
         screen=value;scroll=0;dirty++;
+        if(screen.equals("search")&&library.extended&&trending.isEmpty()&&hotSeq==0)hotSeq=send("trending");
         if(screen.equals("login")&&!logged&&qrSeq==0)qr();
         if(screen.equals("library")&&library.available&&logged&&!library.mine.loaded)browsePage(0);
         if(screen.equals("home")&&discovery&&!library.recommended.loaded&&library.recommended.error.isEmpty())recommend();
@@ -160,6 +176,23 @@ final class PlayerModel {
         if(!library.available||library.searchPlaylists==playlists)return;
         library.searchPlaylists=playlists;scroll=0;dirty++;
     }
+    void explore(int feed){
+        if(!library.extended){notice("发现栏目需要更新服务器插件");return;}
+        library.feed=feed;library.channel().reset();page("explore");browsePage(0);
+    }
+    void like(){
+        if(!library.extended){notice("喜欢歌曲需要更新服务器插件");return;}
+        if(!logged){page("login");return;}
+        if(track==null||mutationSeq!=0)return;
+        pendingId=track.id();pendingMutation=liked.contains(pendingId)?"unlikeSong":"likeSong";
+        mutationSeq=send(pendingMutation,"id",pendingId);
+    }
+    void collect(){
+        if(!logged){page("login");return;}
+        if(library.selected==null||mutationSeq!=0)return;
+        pendingList=library.selected;pendingMutation=pendingList.subscribed?"uncollect":"collect";
+        mutationSeq=send(pendingMutation,"kind",pendingList.station?"radio":"playlist","id",pendingList.id);
+    }
     void openPlaylist(Library.Playlist list){
         library.selected=list;library.from=screen;library.tracks.reset();
         page("playlist");browsePage(0);
@@ -171,7 +204,7 @@ final class PlayerModel {
     void useSuggestion(String text){editQuery(text);suggestDue=0;search();}
     void back(){
         if(screen.equals("comments")&&expandedComment!=null){expandedComment=null;dirty++;return;}
-        page(screen.equals("playlist")?library.from:"home");
+        page(screen.equals("playlist")?library.from:screen.equals("appearance")?"settings":"home");
     }
     void recommend(){
         if(!discovery||library.recommended.request!=0)return;
@@ -244,6 +277,7 @@ final class PlayerModel {
         }else readComments(comments.offset+10*direction);
     }
     Library.Page<?> browsePage(){
+        if(screen.equals("explore"))return library.channel();
         if(screen.equals("library"))return library.mine;
         if(screen.equals("playlist"))return library.tracks;
         return library.search;
@@ -253,9 +287,10 @@ final class PlayerModel {
         Library.Page<?> page=browsePage();
         if(page.request!=0||offset<0)return;
         String at=Integer.toString(offset);
-        if(screen.equals("library")&&logged)page.request=send("library","offset",at);
+        if(screen.equals("explore"))page.request=send("explore","kind",Library.FEEDS[library.feed],"offset",at);
+        else if(screen.equals("library")&&logged)page.request=send("library","offset",at);
         else if(screen.equals("playlist")&&library.selected!=null)
-            page.request=send("playlistTracks","id",library.selected.id,"offset",at);
+            page.request=send(library.selected.station?"radioTracks":"playlistTracks","id",library.selected.id,"offset",at);
         else if(screen.equals("search")&&library.searchPlaylists&&!library.keywords.isEmpty())
             page.request=send("playlistSearch","q",library.keywords,"offset",at);
         page.error="";scroll=0;dirty++;
@@ -275,13 +310,13 @@ final class PlayerModel {
         resetQuality();sendStream();
     }
     private void resetQuality(){
+        qualityReason="";
         qualityDue=0;streamSeq=soloSeq=0;attempted=nextQuality=-1;readingMedia=false;qualityFailure="";
     }
     private String bitrate(){return Integer.toString(Settings.BITRATES[Math.min(attempted,Settings.BITRATES.length-1)]);}
     private String requestedQuality(){return qualityLevels?Settings.QUALITY_IDS[attempted]:"";}
     private void beginAttempt(){
         attempted=nextQuality>=0?nextQuality:prefs.quality;
-        if(!Audio.externalDecoder()&&attempted>2)attempted=2;
         nextQuality=-1;readingMedia=false;audio.error="";error="";
     }
     private void sendStream(){
@@ -293,7 +328,8 @@ final class PlayerModel {
     private boolean canLower(){return qualityLevels&&attempted>0;}
     private void qualityFailed(String failure){
         if(canLower()){
-            nextQuality=attempted==9?4:attempted>4?3:attempted-1;
+            nextQuality=attempted>2&&failure.contains("-460")?2:attempted==9?4:attempted>4?3:attempted-1;
+            if(qualityReason.isEmpty())qualityReason=Settings.QUALITY_LABELS[attempted]+" · "+failure;
             qualityFailure=failure;qualityDue=now()+760;dirty++;
         }else{
             if(!audio.playing)error=failure;
@@ -301,27 +337,55 @@ final class PlayerModel {
         }
     }
     void quality(int level){
-        if(!playback||prefs.quality==level)return;
+        if(!playback)return;
+        if(prefs.quality==level){
+            if(track!=null&&streamSeq==0&&soloSeq==0&&qualityDue==0&&!Settings.QUALITY_IDS[level].equals(actualLevel))requestAudio();
+            return;
+        }
         if(!qualityLevels&&level>=Settings.BITRATES.length){notice("服务器需更新后才能使用此音质");return;}
         prefs.quality=level;saveSettings();
         resetQuality();qualityDue=now()+700;
     }
     void mode(boolean personal){
         if(!playback||solo==personal)return;
-        solo=personal;resetQuality();soloTarget="";muted=false;
+        solo=personal;personalList=Collections.emptyList();resetQuality();soloTarget="";muted=false;
         resetTrack(null,Collections.emptyList());
         audio.sync(0,true);
         if(!solo){revision=-1;serial=-1;nextState=0;}
         page(solo?"search":"home");
     }
     void pick(Song song){
-        if(solo){qualityDue=0;selectSolo(song.id());}
+        if(solo){
+            List<Song> rows=screen.equals("playlist")?library.tracks.rows:screen.equals("explore")?library.selections.rows:
+                screen.equals("history")?history:results;
+            personalList=rows.contains(song)?new ArrayList<>(rows):Collections.singletonList(song);
+            selectSolo(song.id());
+        }
         else action("add",song.id());
     }
     void skip(){
         if(!solo){if(track!=null)action("skip",track.id());return;}
-        if(!history.isEmpty())page("history");
-        else page("search");
+        advance(1,false);
+    }
+    void advance(int direction,boolean auto){
+        if(!solo)return;
+        int n=personalList.size(),index=-1;
+        if(track!=null)for(int i=0;i<n;i++)if(personalList.get(i).id().equals(track.id()))index=i;
+        if(index<0){if(!auto)page(history.isEmpty()?"search":"history");return;}
+        int next=index+direction;
+        if(prefs.order==2&&auto)next=index;
+        else if(prefs.order==3&&n>1)next=(index+1+java.util.concurrent.ThreadLocalRandom.current().nextInt(n-1))%n;
+        else if(next<0||next>=n){
+            if(auto&&prefs.order==0)return;
+            next=(next+n)%n;
+        }
+        if(index==next)audio.sync(0,false);
+        selectSolo(personalList.get(next).id());
+    }
+    void seek(double fraction){
+        if(!solo||track==null)return;
+        audio.stop();audio.sync((long)(Settings.unit(fraction)*Math.max(0,track.ms-50)),audio.paused);
+        resetQuality();soloTarget=track.id();qualityDue=now()+760;dirty++;
     }
     private void remember(Song song){
         if(song==null)return;
@@ -407,6 +471,26 @@ final class PlayerModel {
             if(seq==coverSeq&&track!=null&&track.id().equals(str(d,"id")))loadCover(str(d,"cover"),coverVersion);
             return;
         }
+        if(op.equals("trending")){
+            if(seq==hotSeq&&seq>0){
+                hotSeq=0;
+                if(d.has("keywords"))trending=Arrays.asList(gson.fromJson(d.get("keywords"),String[].class));
+                dirty++;
+            }
+            return;
+        }
+        if(op.equals("likeSong")||op.equals("unlikeSong")||op.equals("collect")||op.equals("uncollect")){
+            if(seq!=mutationSeq||seq<=0||!pendingMutation.equals(op))return;
+            mutationSeq=0;
+            if(d.has("error"))notice(str(d,"error"));
+            else{
+                if(op.equals("likeSong"))liked.add(pendingId);
+                else if(op.equals("unlikeSong"))liked.remove(pendingId);
+                else if(pendingList!=null)pendingList.subscribed=op.equals("collect");
+                library.mine.reset();notice(str(d,"message"));
+            }
+            pendingList=null;return;
+        }
         if(op.equals("comments")){
             if(seq!=comments.request||seq<=0)return;
             comments.request=0;
@@ -435,7 +519,11 @@ final class PlayerModel {
             savedLogin=d.get("savedLogin").getAsBoolean();
             return;
         }
-        if(library.response(op,seq,d)){dirty++;return;}
+        boolean likeRows=op.equals("explore")&&library.feed==4&&seq==library.selections.request;
+        if(library.response(op,seq,d)){
+            if(likeRows)for(Song row:library.selections.rows)liked.add(row.id());
+            dirty++;return;
+        }
         if((op.equals("stream")&&seq!=streamSeq)||(op.equals("solo")&&seq!=soloSeq)||(op.equals("qr")&&seq!=qrSeq)||
            (op.equals("check")&&seq!=checkSeq)||(op.equals("search")&&seq!=searchSeq))return;
         if(!op.equals("state")&&!op.equals("changed"))dirty++;
@@ -453,7 +541,7 @@ final class PlayerModel {
                 rememberSeq=0;rememberReply=0;rememberAvailable=false;
                 connected=true;revision=-1;serial=-1;nextState=0;latestReply=0;
                 solo=false;resetQuality();resetTrack(null,Collections.emptyList());
-                library.clear();history.clear();
+                clearAccount();
             }
             break;
             case "changed": nextState=0;
@@ -475,12 +563,13 @@ final class PlayerModel {
                 }
                 playback=d.has("playback")&&d.get("playback").getAsInt()>=1;
                 qualityLevels=d.has("qualityLevels")&&d.get("qualityLevels").getAsInt()>=1;
+                library.extended=d.has("discover")&&d.get("discover").getAsInt()>=2;
                 discovery=d.has("discover")&&d.get("discover").getAsInt()>=1;
                 artworkRelay=d.has("artwork")&&d.get("artwork").getAsInt()>=1;
                 if(discovery&&screen.equals("home")&&!library.recommended.loaded&&library.recommended.error.isEmpty())recommend();
                 boolean albums=d.has("library")&&d.get("library").getAsInt()>=1;
                 if(albums!=library.available){library.available=albums;dirty++;}
-                if(wasLogged&&!logged){library.clear();history.clear();}
+                if(wasLogged&&!logged){clearAccount();}
                 if(wasLogged&&!logged&&screen.equals("login")&&qrSeq==0)qr();
                 if(!wasLogged&&logged&&screen.equals("library"))browsePage(0);
                 if(!logged){tier="";nick="";}else memberData(d);
@@ -551,7 +640,7 @@ final class PlayerModel {
             break;
             case "member": {memberData(d);notice(tier.isEmpty()?"会员状态待确认":tier);nextState=0;}
             break;
-            case "logout": {rememberEnabled=savedLogin=false;library.clear();history.clear();page("home");nextState=0;notice("已退出网易云账号");}
+            case "logout": {rememberEnabled=savedLogin=false;clearAccount();page("home");nextState=0;notice("已退出网易云账号");}
             break;
             default: {if(d.has("message"))notice(str(d,"message"));nextState=0;}
         }
@@ -562,23 +651,27 @@ final class PlayerModel {
     }
     private void playSource(JsonObject data){
         String format=str(data,"format");
-        if(!format.isEmpty()&&!format.equals("mp3")&&!Audio.externalDecoder()){
-            qualityFailed("此音源需要 FFmpeg");
-            return;
-        }
+        audio.duration=track==null?0:track.ms;
         actualBitrate=data.has("br")?data.get("br").getAsInt():0;
         actualLevel=str(data,"level");
+        if(qualityReason.isEmpty()&&!requestedQuality().isEmpty()&&!requestedQuality().equals(actualLevel))
+            qualityReason=actualLevel.isEmpty()?"网易云没有标明音质档位":"网易云返回了其他档位，受单曲规格与账号权益影响";
         error="";
         audio.play(str(data,"url"),format);
         readingMedia=true;
     }
     String qualityLabel(){
         for(int i=0;i<Settings.QUALITY_IDS.length;i++)if(Settings.QUALITY_IDS[i].equals(actualLevel))
-            return Settings.QUALITY_LABELS[i]+(actualBitrate>0?"  ·  "+Math.round(actualBitrate/1000f)+" kbps":"");
+            return (i==prefs.quality?"":Settings.QUALITY_LABELS[prefs.quality]+" → ")+Settings.QUALITY_LABELS[i]+(actualBitrate>0?"  ·  "+Math.round(actualBitrate/1000f)+" kbps":"");
         return actualBitrate>0?Math.round(actualBitrate/1000f)+" kbps":"";
     }
+    String actualLabel(){
+        for(int i=0;i<Settings.QUALITY_IDS.length;i++)
+            if(Settings.QUALITY_IDS[i].equals(actualLevel))return Settings.QUALITY_LABELS[i];
+        return actualBitrate>0?Math.round(actualBitrate/1000f)+" kbps":"音质";
+    }
     String decoderHint(){
-        return Audio.externalDecoder()?"可用档位取决于账号与歌曲，空间音源由本机解码。":"无损及部分空间音源需要本机 FFmpeg。";
+        return !audio.signal.isEmpty()?"本机输出    "+audio.signal:"内置 FLAC / AAC / MP3 解码，实际音质以网易云授权为准";
     }
     private static BufferedImage readImage(InputStream in,int max)throws IOException{
         try(javax.imageio.stream.ImageInputStream img=ImageIO.createImageInputStream(in)){

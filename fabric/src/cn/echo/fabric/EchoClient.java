@@ -20,15 +20,24 @@ public final class EchoClient implements ClientModInitializer {
     private PlayerModel model;
     private Art art;
     private final Surface hud=new Surface("lyrics");
+    private final Surface island=new Surface("island");
+    private int direction=-1;
+    private float origin;
+    private long islandChange,islandFrame;
+    private int islandSerial;
+    private boolean islandPaused;
+    private double expansion;
     private final Surface menu=new Surface("player");
     private final ByteArrayOutputStream chunks=new ByteArrayOutputStream();
-    private KeyBinding key;
+    private KeyBinding key,mini;
     private long retry;
     public void onInitializeClient(){
         PayloadTypeRegistry.playC2S().register(Wire.TYPE,Wire.CODEC);
         PayloadTypeRegistry.playS2C().register(Wire.TYPE,Wire.CODEC);
         ClientPlayNetworking.registerGlobalReceiver(Wire.TYPE,(packet,ctx)->receive(packet.bytes()));
-        key=KeyBindingHelper.registerKeyBinding(new KeyBinding("key.echomusic.open",GLFW.GLFW_KEY_F8,"category.echomusic"));
+        String category="category.echomusic";
+        key=KeyBindingHelper.registerKeyBinding(new KeyBinding("key.echomusic.open",GLFW.GLFW_KEY_F8,category));
+        mini=KeyBindingHelper.registerKeyBinding(new KeyBinding("key.echomusic.mini",GLFW.GLFW_KEY_F9,category));
         ClientPlayConnectionEvents.JOIN.register((handler,sender,mc)->{
             chunks.reset();retry=0;
             model=new PlayerModel(this::send,mc::execute);art=new Art(model);
@@ -36,7 +45,7 @@ public final class EchoClient implements ClientModInitializer {
         });
         ClientPlayConnectionEvents.DISCONNECT.register((handler,mc)->{
             if(model!=null){model.connected=false;model.audio.stop();}
-            model=null;art=null;chunks.reset();hud.release();menu.release();
+            model=null;art=null;chunks.reset();hud.release();island.release();menu.release();direction=-1;
         });
         ClientTickEvents.END_CLIENT_TICK.register(this::tick);
         HudRenderCallback.EVENT.register((ctx,tick)->drawHud(ctx));
@@ -53,7 +62,11 @@ public final class EchoClient implements ClientModInitializer {
                 JsonObject msg=new JsonObject();msg.addProperty("op","hello");msg.addProperty("protocol",2);send(msg);
             }
         }
+        float yaw=mc.player.getYaw();
+        if(direction!=model.prefs.direction){origin=yaw;direction=model.prefs.direction;}
+        model.prefs.bearing=Math.toRadians(origin-yaw);
         model.tick();
+        while(mini.wasPressed())if(model.connected)open(model.track==null?"home":"mini");
         while(key.wasPressed()){
             if(model.connected)open("home");
             else mc.player.sendMessage(Text.literal("回声 · 当前服务器未连接 EchoMusic"),true);
@@ -79,11 +92,38 @@ public final class EchoClient implements ClientModInitializer {
         if(!(mc.currentScreen instanceof PlayerScreen))mc.setScreen(new PlayerScreen(model,art,menu));
         model.page(page);
     }
+    private void drawIsland(DrawContext ctx,int sw,double zoom){
+        long now=PlayerModel.now();
+        boolean paused=model.audio.paused||model.muted;
+        if(islandSerial!=model.coverVersion||paused!=islandPaused){
+            islandChange=now;islandSerial=model.coverVersion;islandPaused=paused;
+        }
+        long age=now-islandChange;
+        int mode=model.prefs.island;
+        if(paused&&age>=10000&&mode!=3)return;
+        boolean open=mode==3||mode==1&&age<4200;
+        double dt=Math.max(0,Math.min(70,now-islandFrame));
+        expansion=model.prefs.motion==0||islandFrame==0?(open?1:0):
+            expansion+((open?1:0)-expansion)*(1-Math.exp(-dt*(open?model.prefs.expandSpeed:model.prefs.collapseSpeed)/9000d));
+        islandFrame=now;
+        int w=(int)Math.min(sw-12,Math.max(155,490/zoom)),h=(int)Math.round(w*108d/490);
+        double opacity=paused&&mode!=3&&model.prefs.motion!=0?Settings.unit((10000-age)/300d):1;
+        int key=31*model.dirty+model.index();
+        island.prepare(w,h,key,model.prefs.motion==0?250:Math.abs((open?1:0)-expansion)>.003?15:42,
+            im->art.island(im,expansion));
+        if(model.prefs.islandStyle==3&&model.prefs.motion!=0&&age<350){
+            double stretch=Math.sin(Math.PI*age/350)*.045;
+            w=(int)Math.round(w*(1+stretch));h=(int)Math.round(h*(1-stretch*.6));
+        }
+        island.paint(ctx,(sw-w)/2,4,w,h,opacity);
+    }
     private void drawHud(DrawContext ctx){
         MinecraftClient mc=MinecraftClient.getInstance();
-        if(model==null||model.track==null||model.lyrics==0||mc.options.hudHidden||mc.currentScreen!=null)return;
+        if(model==null||model.track==null||mc.options.hudHidden||mc.currentScreen!=null)return;
         net.minecraft.client.util.Window win=mc.getWindow();
         int sw=win.getScaledWidth(),sh=win.getScaledHeight();
+        if(model.prefs.island!=0)drawIsland(ctx,sw,win.getScaleFactor());
+        if(model.lyrics==0)return;
         int[] b=model.prefs.bounds(sw,sh,win.getScaleFactor());
         int idx=model.index();
         boolean moving=model.prefs.style==2||(idx>=0&&model.prefs.style==0&&art.shift(idx)>.001);

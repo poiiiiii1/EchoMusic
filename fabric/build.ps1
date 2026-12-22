@@ -11,6 +11,10 @@ function Assert-Ok { if($LASTEXITCODE -ne 0){throw "Build failed ($LASTEXITCODE)
 function Fetch-Lib($file,$url){if(!(Test-Path -LiteralPath "$build\$file")){curl.exe -fsSL --retry 2 -o "$build\$file" "$url";Assert-Ok}}
 Fetch-Lib 'yarn.jar' 'https://maven.fabricmc.net/net/fabricmc/yarn/1.21.1+build.3/yarn-1.21.1+build.3-v2.jar'
 Fetch-Lib 'jlayer.jar' 'https://repo.maven.apache.org/maven2/javazoom/jlayer/1.0.1/jlayer-1.0.1.jar'
+Fetch-Lib 'flac.jar' 'https://repo.maven.apache.org/maven2/org/jflac/jflac-codec/1.5.2/jflac-codec-1.5.2.jar'
+Fetch-Lib 'aac.jar' 'https://repo.maven.apache.org/maven2/com/tianscar/javasound/jaad/0.9.4/jaad-0.9.4.jar'
+if((Get-FileHash "$build/flac.jar").Hash -ne "36BEC99E9D159CDD7419D4C27551697600CB8D65A523DCA008B2F8574FF97A0C" -or
+   (Get-FileHash "$build/aac.jar").Hash -ne "22F9FBA52E328BDDA2BB01935C5C32FA0625D31FD557B909B5D138B188C8AFCA"){throw 'Decoder checksum failed'}
 Fetch-Lib 'remapper.jar' 'https://maven.fabricmc.net/net/fabricmc/tiny-remapper/0.10.4/tiny-remapper-0.10.4-fat.jar'
 $inter=(Get-ChildItem -LiteralPath "$Game\.fabric\remappedJars" -Recurse -Filter 'client-intermediary.jar' | Select-Object -First 1).FullName
 if(!$inter){throw 'Start Fabric once before building'}
@@ -30,7 +34,7 @@ try {
    Pop-Location
    & "$java\java.exe" -Xmx512M -cp remapper.jar net.fabricmc.tinyremapper.Main api api.jar mappings/mappings.tiny intermediary named $inter --ignoreConflicts;Assert-Ok
  }
- $cp=@("named.jar","api.jar","jlayer.jar",$loader)+$libs
+ $cp=@("named.jar","api.jar","jlayer.jar","flac.jar","aac.jar",$loader)+$libs
  if($Prepare){return}
  & "$java\javac.exe" '-J-Duser.language=en' -proc:none --release 21 -encoding UTF-8 -cp ($cp -join ';') -d classes (Get-ChildItem "$src\src" -Recurse -Filter '*.java').FullName
  Assert-Ok
@@ -39,8 +43,10 @@ try {
  New-Item -ItemType Directory 'audio' -Force | Out-Null
  Push-Location audio
  & "$java\jar.exe" xf ..\jlayer.jar javazoom/jl/decoder;Assert-Ok
+ & "$java\jar.exe" xf ..\flac.jar org/jflac;Assert-Ok
+ & "$java\jar.exe" xf ..\aac.jar net/sourceforge/jaad;Assert-Ok
  Pop-Location
- & "$java\jar.exe" uf prod.jar -C audio javazoom -C "$src\resources" .;Assert-Ok
+ & "$java\jar.exe" uf prod.jar -C audio javazoom -C audio org/jflac -C audio net/sourceforge/jaad -C "$src\resources" .;Assert-Ok
  $version=(Get-Content "$src\resources\fabric.mod.json" -Raw | ConvertFrom-Json).version
  Copy-Item prod.jar "..\..\dist\EchoMusic-Fabric-1.21.1-$version.jar" -Force
 }finally{Pop-Location}

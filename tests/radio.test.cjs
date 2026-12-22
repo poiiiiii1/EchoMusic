@@ -321,3 +321,70 @@ test('Browser • tickets are single-use, no preview, no audio in state, quits i
  await s.game({op:'quit',user:'a'});
  assert.match((await post('state',{},key)).error,/结束/);
 });
+
+test('Master uses the exact level, accepts large FLAC and reports the returned level separately',async t=>{
+ const app=service({...api,song_url_v1:async({id,level,crypto})=>{
+   assert.equal(level,'jymaster');assert.equal(crypto,'eapi');
+   return {body:{data:[{id,code:'200',url:'https://m1.music.126.net/music.flac',level:'hires',size:207000000}]}};
+ }},cfg,()=>{});
+ t.after(()=>app.close());
+ await app.game({op:'join',user:'p',name:'tester'});
+ const r=await app.game({user:'p',op:'native',payload:{op:'solo',level:'jymaster',id:'1'}});
+ assert.equal(r.requestedLevel,'jymaster');assert.equal(r.level,'hires');assert.equal(r.format,'flac');
+});
+test('Discover separates account data, radio listings and licensed track ids',async t=>{
+ const app=service({...api,toplist:async()=>({body:{list:[{id:1,name:'榜单'}]}}),
+   dj_hot:async()=>({body:{djRadios:[{id:12,name:'Radio',programCount:1}]}}),
+   dj_program:async()=>({body:{programs:[{name:'节目',mainSong:{id:102},duration:5000000}]}})
+ },cfg,()=>{});
+ t.after(()=>app.close());
+ await app.game({op:'join',user:'p',name:'tester'});
+ const req=(op,payload={})=>app.game({user:'p',op:'native',payload:{op,...payload}});
+ await assert.rejects(req('explore',{kind:'daily'}),/扫码/);
+ await assert.rejects(req('likeSong',{id:'1'}),/扫码/);
+ assert.equal((await req('explore',{kind:'ranks'})).playlists[0].name,'榜单');
+ await assert.rejects(req('radioTracks',{id:'12'}),/电台/);
+ assert.equal((await req('explore',{kind:'radio'})).playlists[0].count,1);
+ assert.equal((await req('radioTracks',{id:'12'})).songs[0].id,'102');
+ await assert.rejects(req('add',{id:'102'}),/分钟/);
+ assert.equal((await req('solo',{id:'102'})).track.name,'节目');
+});
+test('YRC keeps token positions and falls back to original lines',()=>{
+ const {readLyrics}=require('../bridge/music.cjs');
+ const body={yrc:{lyric:'[510,800](510,300,0)你(810,500,0)好'},lrc:{lyric:'[00:01]Hello'}};
+ assert.deepEqual(readLyrics(body).lines,[{at:510,text:'你好',words:[510,300,1,810,500,2]}]);
+ delete body.yrc;assert.equal(readLyrics(body).lines[0].text,'Hello');
+});
+
+test('Account feeds, likes, subscriptions and master streams use only the active session',async t=>{
+ const cookie='MUSIC_U=fake-test-credential';
+ const track={id:827,name:'test',dt:90000,ar:[{name:'tester'}]};
+ const granted=fn=>async opts=>{assert.equal(opts.cookie,cookie);return {body:{code:200,...fn(opts)}}};
+ const provider={...api,
+   login_qr_key:async()=>({body:{data:{unikey:'fake-test-key'}}}),
+   login_qr_create:async()=>({body:{data:{qrimg:'data:image/png;base64,AA=='}}}),
+   login_qr_check:async()=>({body:{code:803},cookie:[cookie+'; Path=/']}),
+   user_account:granted(()=>({profile:{userId:321,nickname:'测试'}})),
+   recommend_songs:granted(()=>({data:{dailySongs:[track]}})),
+   personal_fm:granted(()=>({data:[track]})),
+   likelist:granted(()=>({ids:[827]})),
+   record_recent_song:granted(()=>({data:{list:[{data:track}]}})),
+   dj_sublist:granted(()=>({djRadios:[{id:777,name:'播客'}]})),
+   like:granted(o=>{assert.equal(o.like,'true');assert.equal(o.id,'827');return {}}),
+   dj_sub:granted(o=>{assert.equal(o.rid,'777');assert.equal(o.t,2);return {}}),
+   song_url_v1:granted(({level,id})=>{
+     assert.equal(level,'jymaster');
+     return {data:[{id,code:200,level,url:'https://m1.music.126.net/music.flac',type:'flac',br:5400000}]};
+   })
+ };
+ const app=service(provider,cfg,()=>{});t.after(()=>app.close());
+ await app.game({op:'join',user:'p',name:'tester'});
+ const req=(op,payload={})=>app.game({user:'p',op:'native',payload:{op,...payload}});
+ await req('qr');await req('check');
+ for(const kind of ['daily','fm','recent','liked'])assert.equal((await req('explore',{kind})).songs[0].id,'827');
+ assert.equal((await req('explore',{kind:'subscriptions'})).playlists[0].station,true);
+ await req('uncollect',{kind:'radio',id:'777'});await req('likeSong',{id:'827'});
+ const media=await req('solo',{level:'jymaster',id:'827'});
+ assert.equal(media.level,'jymaster');assert.equal(media.br,5400000);
+ await req('logout');await assert.rejects(req('likeSong',{id:'827'}),/扫码/);
+});

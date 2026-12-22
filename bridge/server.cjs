@@ -4,7 +4,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const {randomBytes}=require('node:crypto');
 const {createInterface}=require('node:readline');
-const {Radio,UserError,call,cdn,readLyrics,clean,fail}=require('./music.cjs');
+const {Radio,UserError,call,cdn,readLyrics,lyricsFor,clean,fail}=require('./music.cjs');
 const {membership}=require('./membership.cjs');
 const {playlists}=require('./playlists.cjs');
 const {artwork}=require('./artwork.cjs');
@@ -69,22 +69,25 @@ function service(api,cfg,send) {
   function state(s,rev) {
     const {rev:r,position,paused,serial}=radio.snapshot();
     const status={logged:!!s.cookie,member:s.member||null,rememberLogin:s.remember,rememberEnabled:s.rememberEnabled,savedLogin:s.saved,
-      admin:radio.player(s.id).admin,me:s.id,position,paused,serial,rev:r,playback:1,library:1,qualityLevels:1,discover:1,artwork:1};
+      admin:radio.player(s.id).admin,me:s.id,position,paused,serial,rev:r,playback:1,library:1,qualityLevels:1,discover:2,artwork:1};
     return rev===r?status:{...radio.snapshot(),...status};
   }
   async function source(s,track,br,level,stillCurrent) {
     const epoch=s.epoch;
     const auth=s.cookie?{cookie:s.cookie}:{};
     const {body}=level&&!mp3Rates.has(level)?
-      await call(api,'song_url_v1',{id:track.id,level,...(level==='sky'?{immerseType:'ste2'}:{}),...auth}):
+      await call(api,'song_url_v1',{id:track.id,level,crypto:'eapi',...(level==='sky'?{immerseType:'ste2'}:{}),...auth}):
       await call(api,'song_url',{id:track.id,br:mp3Rates.get(level)||br,...auth});
     const item=body.data?.find(x=>String(x.id)===track.id);
     if(epoch!==s.epoch || !stillCurrent()) fail('播放状态已更新');
-    if(!item || item.code!==200 || !cdn(item.url) || item.freeTrialInfo ||
+    if(!item || Number(item.code)!==200 || !cdn(item.url) || item.freeTrialInfo ||
        (item.time>0 && item.time<track.ms-10000)) {
+      if(item?.freeTrialInfo)fail('网易云仅提供试听，请确认会员或购买权限');
+      if(item&&Number(item.code)!==200&&Number.isInteger(Number(item.code)))fail('网易云未提供完整音源 · '+Number(item.code));
       fail(s.cookie?'当前账号没有完整播放权限，或歌曲暂不可用':'该曲需会员、购买或暂不可用，请扫码后重试');
     }
-    const mime=String(item.type||item.encodeType||'').toLowerCase().replace(/^audio\//,'');
+    const ext=/\.(flac|mp3|wav|m4a|mp4|aac|eac3)$/i.exec(new URL(item.url).pathname)?.[1];
+    const mime=String(item.type||ext||item.encodeType||'').toLowerCase().replace(/^audio\//,'');
     const format=({mpeg:'mp3','x-flac':'flac','x-wav':'wav','x-m4a':'m4a','mp4a-latm':'aac','e-ac-3':'eac3'}[mime]||mime||'mp3');
     if(!formats.has(format)||(!level&&format!=='mp3')) fail('该音源的格式暂不支持，请选择其他音质');
     const actual=String(item.level||(format==='mp3'&&item.br>=320000?'exhigh':format==='mp3'&&item.br>=192000?'higher':format==='mp3'&&item.br>0?'standard':''));
@@ -119,11 +122,11 @@ function service(api,cfg,send) {
     if(old?.track.id===id && old.requested===br && old.requestedLevel===level && old.expires>Date.now())return old;
     radio.limit(p,'personal',700);
     const epoch=s.epoch;
-    const track=await radio.resolve(id);
+    const track=await radio.resolve(id,true);
     if(epoch!==s.epoch || radio.player(p.id)!==p)fail('播放状态已更新');
     const same=old?.track.id===id;
     const lyrics=same?Promise.resolve({lines:old.lines,translated:old.translated}):
-      call(api,'lyric',{id}).then(({body})=>readLyrics(body)).catch(()=>({lines:[],translated:[]}));
+      lyricsFor(api,id).then(({body})=>readLyrics(body)).catch(()=>({lines:[],translated:[]}));
     const [media,words]=await Promise.all([source(s,track,br,level,()=>true),lyrics]);
     if(epoch!==s.epoch || radio.player(p.id)!==p)fail('播放状态已更新');
     return s.personal={...media,track,...words};

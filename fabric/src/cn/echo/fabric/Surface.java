@@ -48,12 +48,17 @@ final class Surface {
         }
     }
     void paint(DrawContext ctx,int left,int top,int w,int h,double opacity){
+        region(ctx,left,top,w,h,opacity,0,1);
+    }
+    void region(DrawContext ctx,int left,int top,int w,int h,double opacity,double from,double to){
         if(canvas==null||opacity<=0||w<=0||h<=0)return;
         int tw=canvas.getWidth(),th=canvas.getHeight();
+        float u=(float)(tw*Settings.unit(from));
+        int pixels=Math.max(1,(int)Math.round(tw*Settings.unit(to)-u));
         float a=(float)Settings.unit(opacity);
         RenderSystem.setShaderColor(1,1,1,a);
         RenderSystem.enableBlend();RenderSystem.defaultBlendFunc();
-        ctx.drawTexture(id,left,top,w,h,0f,0f,tw,th,tw,th);
+        ctx.drawTexture(id,left,top,w,h,u,0f,pixels,th,tw,th);
         RenderSystem.disableBlend();
         RenderSystem.setShaderColor(1,1,1,1);
     }

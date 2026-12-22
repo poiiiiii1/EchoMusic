@@ -51,7 +51,7 @@ async function call(api,method,opts,timeout=10500) {
   } catch(e) {
     if(e instanceof UserError) throw e;
     if([301,401].includes(Number(e?.body?.code??e?.status)))throw new UserError('网易云登录已过期，请重新扫码','AUTH_REQUIRED');
-    if(e?.body?.code===-460) fail('网易云暂时限制了本次请求，请稍后再试');
+    if(e?.body?.code===-460) fail('网易云暂时限制了本次请求（-460），请稍后再试');
     fail('网易云连接失败，请稍后再试');
   } finally {clearTimeout(timer)}
 }
@@ -92,7 +92,7 @@ class Radio {
   }
   needed(){return Math.floor(this.players.size/2)+1}
   update(){this.rev++;this.emit(this.snapshot())}
-  async resolve(id) {
+  async resolve(id,personal=false) {
     id=String(id);
     if(!/^[1-9]\d{0,14}$/.test(id)) fail('请输入正确的歌曲 ID');
     let s=this.songs.get(id);
@@ -102,7 +102,7 @@ class Radio {
       s=song(body.songs[0]);
       if(s.id!==id||!this.cache(s)) fail('歌曲信息不完整');
     }
-    if(s.ms>this.cfg.maxMinutes*60000) fail('歌曲超过 '+this.cfg.maxMinutes+' 分钟');
+    if(s.ms>(personal?Math.max(180,this.cfg.maxMinutes):this.cfg.maxMinutes)*60000) fail('歌曲超过 '+(personal?Math.max(180,this.cfg.maxMinutes):this.cfg.maxMinutes)+' 分钟');
     return s;
   }
   async artwork(id) {
@@ -132,7 +132,7 @@ class Radio {
     const serial=++this.serial;
     this.update();
     if(!this.current) return;
-    call(this.api,'lyric',{id:this.current.id}).then(({body})=>{
+    lyricsFor(this.api,this.current.id).then(({body})=>{
       if(this.serial!==serial) return;
       const lyrics=readLyrics(body);
       this.lines=lyrics.lines; this.translated=lyrics.translated; this.update();
@@ -163,7 +163,34 @@ class Radio {
     fail('只有点歌人和管理员能控制当前歌曲');
   }
 }
-function readLyrics(body) {
-  return {lines:lrc(body.lrc?.lyric),translated:lrc(body.tlyric?.lyric)};
+function lyricsFor(api,id) {
+  if(!api.lyric_new)return call(api,'lyric',{id});
+  return call(api,'lyric_new',{id},5500).then(r=>{
+    if(!r.body.yrc?.lyric&&!r.body.lrc?.lyric)return call(api,'lyric',{id});
+    return r;
+  },()=>call(api,'lyric',{id}));
 }
-module.exports={Radio,UserError,call,cdn,lrc,readLyrics,fail,clean,song};
+function readLyrics(body) {
+  const base=lrc(body.lrc?.lyric),timed=[];
+  let budget=8000;
+  for(const line of String(body.yrc?.lyric||'').split(/\r?\n/)){
+    const h=/^\[(\d{1,8}),(\d{1,6})\]/.exec(line);
+    if(!h)continue;
+    const at=Number(h[1]),words=[];
+    let text='';
+    for(const m of line.matchAll(/\((\d{1,8}),(\d{1,6}),\d+\)([^()]*)/g)){
+      const part=m[3].replace(/[\u0000-\u001f§\u202a-\u202e\u2066-\u2069]/g,' ');
+      if(!part)continue;
+      if(text.length+part.length>140||--budget<0)break;
+      text+=part;
+      words.push(Number(m[1]),Number(m[2]),text.length);
+    }
+    if(words.length&&text.trim())timed.push({at,text,words});
+    if(timed.length>=700||budget<=0)break;
+  }
+  const use=budget>0&&timed.length>0&&timed.length>=base.length*.6;
+  return {lines:use?timed.sort((a,b)=>a.at-b.at):base,
+    translated:lrc((use&&body.ytlrc?.lyric)||body.tlyric?.lyric)};
+
+}
+module.exports={lyricsFor,Radio,UserError,call,cdn,lrc,readLyrics,fail,clean,song};

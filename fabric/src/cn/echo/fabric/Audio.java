@@ -12,6 +12,9 @@ import javazoom.jl.decoder.*;
 // so a long pause cannot stall a half-open HTTP stream.
 final class Audio {
     volatile float level;
+    volatile Settings settings=new Settings();
+    volatile String signal="";
+    volatile long duration;
     volatile float volume=.54f;
     volatile boolean paused;
     volatile String error="";
@@ -52,7 +55,7 @@ final class Audio {
         InputStream old=source;source=null;
         SourceDataLine previous=line;line=null;
         Process process=decoderProcess;decoderProcess=null;
-        playing=false;level=0;error="";
+        playing=false;level=0;error="";signal="";
         if(old!=null || previous!=null || process!=null)Compat.background(()->{
             if(process!=null)process.destroyForcibly();
             if(previous!=null){previous.stop();previous.flush();previous.close();}
@@ -92,20 +95,59 @@ final class Audio {
     }
     void play(String url,String format){
         stop();int token=epoch;
-        boolean mp3=format.isEmpty()||format.equals("mp3");
-        int maximum=(mp3?44:144)*1024*1024;
+        int maximum=768*1024*1024;
         Compat.background(()->{
             try(InputStream in=open(url,maximum)){
                 if(token!=epoch)return;
                 source=in;
                 Ahead ahead=new Ahead(maximum);
                 Compat.background(()->ahead.feed(in,()->epoch==token));
-                if(mp3)decode(ahead,token,null);
-                else decodeExternal(ahead,token,null,format.equals("m4a")||format.equals("mp4"));
+                try{decodeMedia(ahead,token,null,format);}
+                finally{ahead.cancel();}
+                if(epoch==token&&duration>0&&target()+2500<duration)
+                    throw new EOFException("Truncated stream");
             }catch(Exception e){
-                if(epoch==token)error=e instanceof LineUnavailableException?"音频设备不可用，请检查默认输出":"音频连接中断，请点重新同步";
+                if(epoch==token)error=e instanceof LineUnavailableException?"音频设备不可用，请检查默认输出":e instanceof UnsupportedAudioFileException?"不支持此音频编码":e instanceof EOFException?"音源提前中断":signal.isEmpty()?"连接或解码失败":"音频读取中断";
             }finally{if(epoch==token){playing=false;source=null;}}
         });
+    }
+    // Container metadata is occasionally missing or misleading. Check the actual stream header.
+    void decodeMedia(InputStream compressed,int token,Monitor monitor,String format)throws Exception{
+        BufferedInputStream in=new BufferedInputStream(compressed,65536);
+        in.mark(16);
+        byte[] head=Compat.bytes(in,12);in.reset();
+        String magic=new String(head,java.nio.charset.StandardCharsets.ISO_8859_1);
+        if(magic.startsWith("fLaC")){
+            try(AudioInputStream pcm=FlacStream.open(in)){render(pcm,token,monitor,"FLAC");}
+        }else if(magic.startsWith("RIFF")){
+            try(AudioInputStream pcm=AudioSystem.getAudioInputStream(in)){render(pcm,token,monitor,"WAV");}
+        }else if(magic.startsWith("ftyp",4)||"m4a".equals(format)||"mp4".equals(format)){
+            Path file=Files.createTempFile("echo-aac-", ".m4a");
+            try{
+                try(OutputStream out=Files.newOutputStream(file)){
+                    byte[] buf=new byte[32768];int n;long size=0;
+                    while(epoch==token&&(n=in.read(buf))>=0){
+                        if((size+=n)>268435456)throw new IOException("Container too large");
+                        out.write(buf,0,n);
+                    }
+                }
+                if(epoch!=token)return;
+                try(AudioInputStream pcm=new net.sourceforge.jaad.spi.javasound.AACAudioFileReader().getAudioInputStream(file.toFile())){
+                    render(pcm,token,monitor,"AAC");
+                }catch(UnsupportedAudioFileException|IOException|RuntimeException invalid){
+                    if(FFMPEG==null||!signal.isEmpty())throw invalid;
+                    try(InputStream bytes=Files.newInputStream(file)){decodeExternal(bytes,token,monitor,true);}
+                }
+            }finally{Files.deleteIfExists(file);}
+        }else if("aac".equals(format)||(head.length>1&&head[0]==-1&&(head[1]&246)==240)){
+            try(AudioInputStream pcm=new net.sourceforge.jaad.spi.javasound.AACAudioFileReader().getAudioInputStream(in)){
+                render(pcm,token,monitor,"AAC");
+            }
+        }else if(magic.startsWith("ID3")||"mp3".equals(format)||format.isEmpty()||
+                 (head.length>1&&head[0]==-1&&(head[1]&224)==224)){
+            decode(in,token,monitor);
+        }else if(FFMPEG!=null)decodeExternal(in,token,monitor);
+        else throw new UnsupportedAudioFileException();
     }
     interface Monitor {void write(double position,int count)throws Exception;}
     void decodeExternal(InputStream compressed,int token,Monitor monitor)throws Exception{
@@ -139,10 +181,22 @@ final class Audio {
                 while(epoch==token&&(n=compressed.read(b))>=0)input.write(b,0,n);
             }catch(IOException ignored){}
         });
-        SourceDataLine output=null;
         try(AudioInputStream decoded=AudioSystem.getAudioInputStream(new BufferedInputStream(process.getInputStream()))){
+            render(decoded,token,monitor,"FFmpeg");
+        }finally{
+            closeDecoder(process,scratch);
+            if(epoch==token)decoderProcess=null;
+        }
+    }
+    private void render(AudioInputStream decoded,int token,Monitor monitor,String codec)throws Exception{
+        SourceDataLine output=null;
+        try{
             AudioFormat format=decoded.getFormat();
             AudioInputStream pcm=decoded;
+            if(format.isBigEndian()||format.getChannels()!=2||format.getSampleSizeInBits()!=24&&format.getSampleSizeInBits()!=16){
+                format=new AudioFormat(format.getSampleRate(),16,2,true,false);
+                pcm=AudioSystem.getAudioInputStream(format,pcm);
+            }
             boolean started=false;
             if(monitor==null){
                 output=openLine(format);
@@ -164,6 +218,8 @@ final class Audio {
             int frameSize=format.getFrameSize();
             int rate=(int)format.getSampleRate();
             if((sampleBytes!=2&&sampleBytes!=3)||frameSize!=2*sampleBytes||rate<=0)throw new IOException("Unsupported PCM frame format");
+            SoundStage dsp=new SoundStage(rate);
+            if(epoch==token)signal=codec+"  ·  "+rate+" Hz  /  "+sampleBytes*8+" bit";
             byte[] buf=new byte[Math.max(frameSize,rate/50*frameSize)];
             double cursor=0;
             boolean held=false;
@@ -194,6 +250,7 @@ final class Audio {
                         buf[i]=(byte)scaled;buf[i+1]=(byte)(scaled>>8);
                         if(sampleBytes==3)buf[i+2]=(byte)(scaled>>16);
                     }
+                    dsp.process(buf,n,sampleBytes,settings);
                     level=(float)Math.min(1,Math.sqrt(power*sampleBytes/Math.max(1,n))*4);
                     playing=true;
                     if(monitor!=null)monitor.write(cursor,n);else output.write(buf,0,n);
@@ -203,9 +260,8 @@ final class Audio {
             if(epoch==token&&cursor<160)throw new IOException("Decoder returned no PCM");
             if(output!=null&&epoch==token&&!paused)output.drain();
         }finally{
-            closeDecoder(process,scratch);
             if(output!=null)output.close();
-            if(epoch==token){decoderProcess=null;line=null;playing=false;}
+            if(epoch==token){line=null;playing=false;}
         }
     }
     private static void closeDecoder(Process process,Path scratch){
@@ -238,7 +294,7 @@ final class Audio {
     void decode(InputStream in,int token,Monitor monitor)throws Exception{
         Bitstream stream=new Bitstream(new BufferedInputStream(in,65536));
         Decoder decoder=new Decoder();SourceDataLine out=null;
-        byte[] pcm=new byte[9216];
+        byte[] pcm=new byte[9216];SoundStage dsp=null;
         double cursor=0;boolean held=false;
         try {
             while(epoch==token){
@@ -273,6 +329,11 @@ final class Audio {
                         pcm[i*2]=(byte)v;pcm[i*2+1]=(byte)(v>>8);
                     }
                     if(epoch!=token)return;
+                    if(dsp==null){
+                        dsp=new SoundStage(data.getSampleFrequency());
+                        signal="MP3  ·  "+data.getSampleFrequency()+" Hz  /  16 bit";
+                    }
+                    if(data.getChannelCount()==2)dsp.process(pcm,n*2,2,settings);
                     level=(float)Math.min(1,Math.sqrt(power/n)/8192d);
                     playing=true;
                     if(monitor!=null)monitor.write(cursor,n);else out.write(pcm,0,n*2);
@@ -289,7 +350,8 @@ final class Audio {
     private static final class Ahead extends InputStream {
         final ArrayDeque<byte[]> queue=new ArrayDeque<>();
         final int maximum;
-        boolean done,bad;int head;
+        boolean done,bad,cancelled;int head;
+        synchronized void cancel(){cancelled=true;queue.clear();notifyAll();}
         Ahead(int maximum){this.maximum=maximum;}
         void feed(InputStream in,BooleanSupplier current){
             boolean failed=false;
@@ -299,19 +361,25 @@ final class Audio {
                     byte[] b=Compat.bytes(in,32768);
                     if(b.length==0)break;
                     if((sum+=b.length)>maximum)throw new IOException();
-                    synchronized(this){queue.addLast(b);notifyAll();}
+                    synchronized(this){
+                        while(queue.size()>=256&&!cancelled&&current.getAsBoolean()){
+                            try{wait(250);}catch(InterruptedException e){return;}
+                        }
+                        if(cancelled||!current.getAsBoolean())return;
+                        queue.addLast(b);notifyAll();
+                    }
                 }
             }catch(IOException ex){failed=true;}
             finally{synchronized(this){bad=failed;done=true;notifyAll();}}
         }
         public synchronized int read(byte[] dest,int off,int len)throws IOException{
             if(len==0)return 0;
-            while(queue.isEmpty()&&!done)try{wait();}catch(InterruptedException e){throw new InterruptedIOException();}
+            while(queue.isEmpty()&&!done&&!cancelled)try{wait();}catch(InterruptedException e){throw new InterruptedIOException();}
             if(queue.isEmpty()){if(bad)throw new IOException();return -1;}
             byte[] first=queue.getFirst();
             int n=Math.min(len,first.length-head);
             System.arraycopy(first,head,dest,off,n);head+=n;
-            if(head==first.length){head=0;queue.removeFirst();}
+            if(head==first.length){head=0;queue.removeFirst();notifyAll();}
             return n;
         }
         public int read()throws IOException{byte[] b=new byte[1];return read(b,0,1)<0?-1:b[0]&255;}

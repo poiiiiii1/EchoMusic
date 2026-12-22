@@ -11,7 +11,7 @@ final class Library {
     private static final Gson GSON=new Gson();
     static final class Playlist {
         String id,name,owner,cover;
-        int count;
+        int count;boolean station,subscribed;
     }
     static final class Page<T> {
         List<T> rows=Collections.emptyList();
@@ -29,17 +29,30 @@ final class Library {
     }
     final Page<Playlist> mine=new Page<>(), search=new Page<>(), recommended=new Page<>();
     final Page<PlayerModel.Song> tracks=new Page<>();
+    static final String[] FEEDS={"picks","ranks","daily","fm","liked","recent","radio","subscriptions"};
+    static final String[] LABELS={"精选歌单","排行榜","每日推荐","私人 FM","我喜欢","听歌记录","热门播客","订阅播客"};
+    int feed;
+    boolean extended;
+    final Page<Playlist> collections=new Page<>();
+    final Page<PlayerModel.Song> selections=new Page<>();
+    boolean lists(){return feed<2||feed>=6;}
+    Page<?> channel(){return lists()?collections:selections;}
     Playlist selected;
     String from="search",keywords="";
     boolean available,searchPlaylists;
     void clear(){
-        mine.reset();search.reset();tracks.reset();recommended.reset();selected=null;keywords="";
+        collections.reset();selections.reset();mine.reset();search.reset();tracks.reset();recommended.reset();selected=null;keywords="";
     }
     boolean response(String op,int seq,JsonObject reply){
         switch(op){
             case "library": finish(mine,seq,reply,"playlists",Playlist[].class);return true;
             case "playlistSearch": finish(search,seq,reply,"playlists",Playlist[].class);return true;
             case "recommend": finish(recommended,seq,reply,"playlists",Playlist[].class);return true;
+            case "explore":
+                if(lists())finish(collections,seq,reply,"playlists",Playlist[].class);
+                else finish(selections,seq,reply,"songs",PlayerModel.Song[].class);
+                return true;
+            case "radioTracks":
             case "playlistTracks": finish(tracks,seq,reply,"songs",PlayerModel.Song[].class);return true;
             default:return false;
         }
