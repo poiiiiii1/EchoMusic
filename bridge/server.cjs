@@ -49,7 +49,7 @@ function service(api,cfg,send) {
     }catch(e){expired=e?.code==='AUTH_REQUIRED';}
     if(playerSessions.get(p.id)!==s||s.cookie!==cookie)return;
     if(expired){
-      forget(s);
+      forget(s);s.rememberEnabled=false;
       accounts.remove(p.id);
       return;
     }
@@ -61,14 +61,14 @@ function service(api,cfg,send) {
     if(playerSessions.has(p.id))return playerSessions.get(p.id);
     const remember=Boolean(accounts&&p.remember);
     const cookie=remember?accounts.read(p.id):null;
-    const s={id:p.id,epoch:0,cookie,remember,saved:Boolean(cookie)};
+    const s={id:p.id,epoch:0,cookie,remember,rememberEnabled:Boolean(cookie),saved:Boolean(cookie)};
     playerSessions.set(p.id,s);
     if(cookie)confirmRemembered(s,p,cookie).catch(()=>{});
     return s;
   }
   function state(s,rev) {
     const {rev:r,position,paused,serial}=radio.snapshot();
-    const status={logged:!!s.cookie,member:s.member||null,rememberLogin:s.remember,savedLogin:s.saved,
+    const status={logged:!!s.cookie,member:s.member||null,rememberLogin:s.remember,rememberEnabled:s.rememberEnabled,savedLogin:s.saved,
       admin:radio.player(s.id).admin,me:s.id,position,paused,serial,rev:r,playback:1,library:1,qualityLevels:1,discover:1,artwork:1};
     return rev===r?status:{...radio.snapshot(),...status};
   }
@@ -128,14 +128,29 @@ function service(api,cfg,send) {
     if(epoch!==s.epoch || radio.player(p.id)!==p)fail('播放状态已更新');
     return s.personal={...media,track,...words};
   }
+  function setRemember(s,p,enabled) {
+    if(!s.remember)fail('此服务器或角色不支持保存登录');
+    if(typeof enabled!=='boolean')fail('请选择是否记住登录');
+    if(enabled&&s.cookie&&!s.saved){
+      if(!accounts.save(p.id,s.cookie))fail('保存未成功，本次登录仍然有效');
+      s.saved=true;
+    }
+    if(!enabled&&s.saved){
+      if(!accounts.remove(p.id))fail('保存的授权未能删除，请联系服主');
+      s.saved=false;
+    }
+    s.rememberEnabled=enabled;
+    return {rememberEnabled:enabled,savedLogin:s.saved};
+  }
   async function auth(s,p,op) {
     if(op==='logout') {
-      forget(s);
+      if(s.remember&&!accounts.remove(p.id))fail('保存的授权未能删除，请联系服主后重试');
+      forget(s);s.rememberEnabled=false;
       p.limits.delete('stream');p.limits.delete('personal');
-      if(s.remember&&!accounts.remove(p.id))fail('本次连接已退出，保存的授权未能删除，请联系服主');
       return {logged:false};
     }
     if(op==='qr') {
+      if(s.cookie)fail('请先退出已登录的账号');
       radio.limit(p,'qr',5000);
       const epoch=++s.epoch;
       s.qr=null;
@@ -158,9 +173,9 @@ function service(api,cfg,send) {
         if(!validCookie(granted))fail('登录未完成，请刷新二维码');
         forget(s);
         s.cookie=granted;
-        if(s.remember){
+        if(s.remember&&s.rememberEnabled){
           s.saved=accounts.save(p.id,granted);
-          if(!s.saved)accounts.remove(p.id);
+          if(!s.saved)s.rememberEnabled=false;
         }
         p.limits.delete('stream');p.limits.delete('personal');
         membership(api,s).catch(()=>{});
@@ -175,6 +190,7 @@ function service(api,cfg,send) {
     switch(d.op) {
       case 'state':return state(s,d.rev);
       case 'stream':return stream(s,d.serial,d.br,d.level);
+      case 'remember':return setRemember(s,p,d.enabled);
       case 'member':
         radio.limit(p,'member',8000);
         return {member:await membership(api,s)};

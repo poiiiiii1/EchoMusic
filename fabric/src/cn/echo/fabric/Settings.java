@@ -11,7 +11,7 @@ final class Settings {
     int theme, style, scale=100, opacity=64, motion=1, quality=2, lyricMix=2, volume=54;
     boolean visible=true;
     double x=.5,y=1;
-    static final String[] THEMES={"雾紫","薄荷","蜜桃","夜海","曜金","Windows 浅色","Windows 深色"};
+    static final String[] THEMES={"雾紫","薄荷","蜜桃","夜海","曜金","Windows 浅色","Windows 深色","Minecraft"};
     static final String[] STYLES={"滚动","单行","逐字","唱片"};
     static final String[] MOTION={"关闭","轻弹","上滑"};
     static final String[] MIX={"原文","译文","原文在上","译文在上"};
@@ -26,10 +26,18 @@ final class Settings {
         {0xf1f5ff,0xb0beda,0x4872dc,0x27334d,0x19233d,0x202d46,0x101a2d,0x1c2942,0x292248,0x8cdaff,0x081020},
         {0xfff1d9,0xc6bcaa,0x98652b,0x392f28,0x27211e,0x302923,0x171618,0x241f1c,0x392a1e,0xffd78f,0x170f0c},
         {0x172838,0x4e637a,0x0067c0,0xffffff,0xdce9f4,0xf4f9ff,0xe9f5ff,0xe3edf8,0xd0e7fc,0xbce3ff,0x0c2136},
-        {0xeaf5ff,0xafc5da,0x2366aa,0x223549,0x192b40,0x1d2e42,0x112336,0x172c43,0x203d59,0x99d6ff,0x0c1e31}
+        {0xeaf5ff,0xafc5da,0x2366aa,0x223549,0x192b40,0x1d2e42,0x112336,0x172c43,0x203d59,0x99d6ff,0x0c1e31},
+        {0xf3ffe6,0xb0cbbd,0x337750,0x253e39,0x142c29,0x305148,0x112a31,0x1b3536,0x112222,0xb5f879,0x0d201b}
     };
     int[] colors(){return COLORS[theme];}
-    boolean dark(){return theme==3||theme==4||theme==6;}
+    static final int[][] ACCENTS={
+        {0x8462ff,0xff8373,0x53d5c8},{0x00bc95,0xf9d25e,0x79c7ff},{0xff6983,0xffbd64,0xb69aff},
+        {0x6397ff,0x81f3da,0xe399ff},{0xeeb867,0xff927d,0x8ddede},{0x3585e9,0x4acdb9,0xb3a2ff},
+        {0x61aaff,0x6ae5d4,0xd398ff},{0xa6ec78,0xffbe5c,0x5be4e3}
+    };
+    int hue(int index){return ACCENTS[theme][index];}
+    boolean blocks(){return theme==7;}
+    boolean dark(){return theme==3||theme==4||theme==6||blocks();}
     int height(){return (style==0?126:style==1?58:style==2?74:106)+(lyricMix>=2?25:0);}
     static double unit(double v){return Double.isFinite(v)?Math.max(0,Math.min(1,v)):.5;}
     private static int clamp(int v,int lo,int hi){return Math.max(lo,Math.min(hi,v));}

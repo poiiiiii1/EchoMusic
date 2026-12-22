@@ -52,6 +52,7 @@ test('Saved QR authorization survives a new service, respects the trusted UUID a
  const first=service(provider,configuration,()=>{});t.after(()=>first.close());
  await authenticated(first,a);
  await request(first,a,'qr');
+ await first.game({op:'native',user:a,payload:{op:'remember',enabled:true}});
  const accepted=await request(first,a,'check');
  assert.equal(accepted.savedLogin,true);
  const record=fs.readFileSync(path.join(directory,a+'.session'),'utf8');
@@ -72,6 +73,43 @@ test('Saved QR authorization survives a new service, respects the trusted UUID a
  await authenticated(second,a);
  assert.equal((await request(second,a,'state')).logged,false);
  assert.equal(fs.existsSync(path.join(directory,a+'.session')),false);
+});
+test('Remembering is opt-in, can change during scan and after login without logging out',async t=>{
+ const directory=accountsDirectory(t),user='7dad38a1-c310-478a-a2ee-4cbe8f34dfac';
+ let confirm;
+ const app=service({...api,
+   login_qr_key:async()=>({body:{data:{unikey:'test'}}}),
+   login_qr_create:async()=>({body:{data:{qrimg:'data:image/png;base64,AA=='}}}),
+   login_qr_check:()=>new Promise(resolve=>{confirm=()=>resolve({body:{code:803},cookie:['MUSIC_U=fake-test; Path=/']})}),
+   user_account:async()=>({body:{code:200,profile:{userId:10}}})
+ },{...cfg,accountsDirectory:directory},()=>{});
+ t.after(()=>app.close());
+ const join=remember=>app.game({op:'join',user,name:'本地测试',remember});
+ const req=(op,enabled)=>app.game({op:'native',user,payload:{op,enabled}});
+ const stored=()=>fs.existsSync(path.join(directory,user+'.session'));
+ await join(true);
+ assert.equal((await req('state')).rememberEnabled,false);
+ await req('qr');
+ await req('remember',true);
+ const check=req('check');
+ await req('remember',false);
+ confirm();
+ assert.equal((await check).savedLogin,false);
+ assert.equal(stored(),false);
+ assert.equal((await req('state')).logged,true);
+ await assert.rejects(req('remember','false'));
+ assert.equal((await req('remember',true)).savedLogin,true);
+ assert.equal(stored(),true);
+ await join(true);
+ assert.equal((await req('state')).rememberEnabled,true);
+ assert.equal((await req('remember',false)).savedLogin,false);
+ assert.equal(stored(),false);
+ assert.equal((await req('state')).logged,true);
+ await join(true);
+ assert.equal((await req('state')).logged,false);
+ await join(false);
+ await assert.rejects(req('remember',true));
+ assert.equal(stored(),false);
 });
 test('An expired provider login is discarded after restoration and ciphertext is tied to its UUID',async t=>{
  const directory=accountsDirectory(t);

@@ -142,7 +142,7 @@ public final class EchoMusic extends JavaPlugin implements Listener {
     void link(Player p,boolean login){
         if(clients.active(p)){clients.event(p,"open",login?"login":"home");return;}
         if(!getConfig().getBoolean("web.enabled",false)){
-            tell(p,"请安装 EchoMusic Fabric 1.21.1 和 Fabric API，重启客户端后进服自动同步收听。");return;
+            tell(p,"请安装与游戏版本匹配的 EchoMusic Fabric 模组和 Fabric API，重启客户端后进服自动同步收听。");return;
         }
         bridge.ask(p,"ticket",login?"login":"listen",d->{
             p.sendMessage(Component.text(login?"  ♫ 点击打开网易云扫码登录":"  ▶ 点击打开回声听歌页",NamedTextColor.LIGHT_PURPLE)

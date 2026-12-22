@@ -3,6 +3,7 @@ package cn.echo.fabric;
 import java.io.File;
 import java.nio.file.*;
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.screen.TitleScreen;
@@ -13,8 +14,10 @@ import org.lwjgl.glfw.GLFW;
 
 // Loaded only in the dedicated local QA instance.
 public class Probe implements ClientModInitializer {
-    private int ticks,step;
-    private long start;
+    private int ticks,step,transitionIndex;
+    private static final String[] TOUR={"search","library","queue","history","lyrics","comments","playback","settings","home"};
+    private long start,frameTime;
+    private final java.util.List<Long> deltas=new java.util.ArrayList<>();
     private PlayerModel model;
     private PlayerScreen screen;
     private void click(int x,int y){
@@ -23,7 +26,13 @@ public class Probe implements ClientModInitializer {
     }
     private void next(){step++;ticks=0;}
     public void onInitializeClient(){
-        if(new File("isolated-test").isFile())ClientTickEvents.END_CLIENT_TICK.register(this::tick);
+        if(!new File("isolated-test").isFile())return;
+        ClientTickEvents.END_CLIENT_TICK.register(this::tick);
+        HudRenderCallback.EVENT.register((ctx,delta)->{
+            long now=System.nanoTime();
+            if(frameTime!=0&&step==19&&transitionIndex>0&&ticks<8)deltas.add((now-frameTime)/1000000);
+            frameTime=now;
+        });
     }
     private void check(String value){
         try{Files.writeString(Path.of("checks.log"),value+System.lineSeparator(),StandardOpenOption.CREATE,StandardOpenOption.APPEND);}
@@ -48,34 +57,68 @@ public class Probe implements ClientModInitializer {
         if(step==1&&ticks>85&&mc.getOverlay()==null){
             mc.getNetworkHandler().sendChatCommand("music");next();
         }else if(step==2&&screen!=null&&ticks>25){
-            model=screen.m;model.audio.volume=0;
+            model=screen.m;model.audio.volume=0;model.prefs.theme=6;model.prefs.motion=1;model.dirty++;
             check("Connected="+model.connected+" discovery="+model.discovery+" rememberLogin="+model.rememberLogin);next();
         }else if(step==3&&ticks>165&&(model.library.recommended.loaded||!model.library.recommended.error.isEmpty()||ticks>255)){
             check("Recommendations="+model.library.recommended.rows.size()+" error="+model.library.recommended.error);
             if(!model.library.recommended.rows.isEmpty()){
                 check("Recommendation artwork="+(model.playlistCover(model.library.recommended.rows.get(0))!=null));
             }
-            screenshot(mc,"home32");click(82,404);next();
-        }else if(step==4&&ticks>15){
-            screenshot(mc,"playback33");
+            screenshot(mc,"home34");click(88,440);next();
+        }else if(step==4&&ticks>16){
+            click(929,132);next();
+        }else if(step==5&&ticks>16){
+            check("Minecraft style="+model.prefs.blocks());screenshot(mc,"settings34");
+            click(86,137);next();
+        }else if(step==6&&ticks>16){
+            screenshot(mc,"blocks34");click(78,482);next();
+        }else if(step==7&&ticks>34&&(model.code!=null||ticks>260||!model.loginStatus.startsWith("正在"))){
+            check("QR available="+(model.code!=null)+" status="+model.loginStatus+" toggle="+model.rememberAvailable+" before="+model.rememberEnabled);
+            click(919,323);next();
+        }else if(step==8&&ticks>16){
+            check("Remember on="+model.rememberEnabled+" stored="+model.savedLogin);
+            click(919,323);next();
+        }else if(step==9&&ticks>16){
+            check("Remember off="+!model.rememberEnabled+" stored="+model.savedLogin);
+            click(82,404);next();
+        }else if(step==10&&ticks>15){
+            screenshot(mc,"playback34");
             click(852,270);click(784,145);
             PlayerModel.Song song=new PlayerModel.Song();song.id="1384026889";model.pick(song);
             check("Personal selected="+model.solo+" preferred="+model.prefs.quality);next();
-        }else if(step==5&&(model.audio.playing||ticks>610)){
+        }else if(step==11&&(model.audio.playing||ticks>610)){
             check("Playing="+model.audio.playing+" quality="+model.qualityLabel()+" preferred="+model.prefs.quality+" status="+model.hint());
             if(model.track==null){mc.scheduleStop();return;}
             model.page("home");next();
-        }else if(step==6&&ticks>23&&(model.cover!=null||ticks>145)){
-            screenshot(mc,"player32");
+        }else if(step==12&&ticks>23&&(model.cover!=null||ticks>145)){
+            screenshot(mc,"player34");check("Audio meter="+(model.audio.level>0));
             click(113,551);check("Footer target="+model.screen);next();
-        }else if(step==7&&ticks>15){
+        }else if(step==13&&ticks>15){
             click(925,86);next();
-        }else if(step==8&&(model.comments.loaded||!model.comments.error.isEmpty()||ticks>260)){
+        }else if(step==14&&(model.comments.loaded||!model.comments.error.isEmpty()||ticks>260)){
             check("Comments="+model.comments.rows.size()+" error="+model.comments.error+" cover="+(model.cover!=null));
             next();
-        }else if(step==9&&ticks>11){
-            screenshot(mc,"comments32");click(964,36);next();
-        }else if(step==10&&ticks>17){
+        }else if(step==15&&ticks>11){
+            screenshot(mc,"comments34");click(89,443);next();
+        }else if(step==16&&ticks>14){
+            click(274,132);next();
+        }else if(step==17&&ticks>14){
+            click(86,135);next();
+        }else if(step==18&&ticks>18){
+            screenshot(mc,"lilac34");next();
+        }else if(step==19&&ticks>9){
+            // Separate frame timing from blocking PNG readback and disk writes.
+            if(transitionIndex<TOUR.length){
+                model.page(TOUR[transitionIndex++]);ticks=0;
+            }else{
+                click(964,36);next();
+            }
+        }else if(step==20&&ticks>17){
+            if(!deltas.isEmpty()){
+                java.util.Collections.sort(deltas);
+                int n=deltas.size();
+                check("Transition frame time at 120 FPS cap (ms): n="+n+" median="+deltas.get(n/2)+" p95="+deltas.get(n*95/100)+" max="+deltas.get(n-1));
+            }
             check("Closed="+(mc.currentScreen==null));mc.scheduleStop();
         }
     }

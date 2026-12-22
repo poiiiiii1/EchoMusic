@@ -11,6 +11,7 @@ import javazoom.jl.decoder.*;
 // A single track owns one decoder. The reader downloads compressed audio independently
 // so a long pause cannot stall a half-open HTTP stream.
 final class Audio {
+    volatile float level;
     volatile float volume=.54f;
     volatile boolean paused;
     volatile String error="";
@@ -51,7 +52,7 @@ final class Audio {
         InputStream old=source;source=null;
         SourceDataLine previous=line;line=null;
         Process process=decoderProcess;decoderProcess=null;
-        playing=false;error="";
+        playing=false;level=0;error="";
         if(old!=null || previous!=null || process!=null)Compat.background(()->{
             if(process!=null)process.destroyForcibly();
             if(previous!=null){previous.stop();previous.flush();previous.close();}
@@ -183,13 +184,17 @@ final class Audio {
                         output.start();started=true;
                     }
                     float gain=volume;
+                    double power=0;
                     for(int i=0;i<n;i+=sampleBytes){
                         int sample=sampleBytes==3?(buf[i]&255)|((buf[i+1]&255)<<8)|(buf[i+2]<<16):
                             (buf[i]&255)|(buf[i+1]<<8);
+                        double amplitude=sample/(sampleBytes==3?8388608d:32768d);
+                        power+=amplitude*amplitude;
                         int scaled=(int)(sample*gain);
                         buf[i]=(byte)scaled;buf[i+1]=(byte)(scaled>>8);
                         if(sampleBytes==3)buf[i+2]=(byte)(scaled>>16);
                     }
+                    level=(float)Math.min(1,Math.sqrt(power*sampleBytes/Math.max(1,n))*4);
                     playing=true;
                     if(monitor!=null)monitor.write(cursor,n);else output.write(buf,0,n);
                 }
@@ -261,11 +266,14 @@ final class Audio {
                     }
                     short[] samples=data.getBuffer();
                     float gain=volume;
+                    double power=0;
                     for(int i=0;i<n;i++){
+                        power+=(double)samples[i]*samples[i];
                         int v=(int)(samples[i]*gain);
                         pcm[i*2]=(byte)v;pcm[i*2+1]=(byte)(v>>8);
                     }
                     if(epoch!=token)return;
+                    level=(float)Math.min(1,Math.sqrt(power/n)/8192d);
                     playing=true;
                     if(monitor!=null)monitor.write(cursor,n);else out.write(pcm,0,n*2);
                     cursor+=1000d*n/data.getChannelCount()/data.getSampleFrequency();

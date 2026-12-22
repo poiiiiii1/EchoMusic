@@ -18,6 +18,10 @@ final class Surface {
         scaled(ctx,left,top,w,h,w,h,stamp,interval,render);
     }
     void scaled(DrawContext ctx,int left,int top,int w,int h,int baseW,int baseH,int stamp,int interval,Consumer<BufferedImage> render){
+        prepare(baseW,baseH,stamp,interval,render);
+        paint(ctx,left,top,w,h,1);
+    }
+    void prepare(int baseW,int baseH,int stamp,int interval,Consumer<BufferedImage> render){
         MinecraftClient mc=MinecraftClient.getInstance();
         double zoom=mc.getWindow().getScaleFactor();
         double scale=Math.min(zoom,1440d/Math.max(1,baseW));
@@ -42,9 +46,16 @@ final class Surface {
             }
             texture.upload();texture.setFilter(true,false);
         }
+    }
+    void paint(DrawContext ctx,int left,int top,int w,int h,double opacity){
+        if(canvas==null||opacity<=0||w<=0||h<=0)return;
+        int tw=canvas.getWidth(),th=canvas.getHeight();
+        float a=(float)Settings.unit(opacity);
+        RenderSystem.setShaderColor(1,1,1,a);
         RenderSystem.enableBlend();RenderSystem.defaultBlendFunc();
         ctx.drawTexture(id,left,top,w,h,0f,0f,tw,th,tw,th);
         RenderSystem.disableBlend();
+        RenderSystem.setShaderColor(1,1,1,1);
     }
     void release(){
         if(texture!=null)MinecraftClient.getInstance().getTextureManager().destroyTexture(id);

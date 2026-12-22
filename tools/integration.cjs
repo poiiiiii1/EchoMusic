@@ -4,7 +4,6 @@ const mineflayer=require('mineflayer'),{chromium}=require('playwright-core'),ass
 const {setTimeout:wait}=require('node:timers/promises');
 const bot=mineflayer.createBot({host:'127.0.0.1',port:25576,version:'1.21.1',username:'EchoTester',auth:'offline'});
 let browser,link,actionBars=0,progressBars=0;
-bot.on('resourcePack',()=>{bot.acceptResourcePack();console.log('ItemsAdder resource pack request received')});
 bot.on('kicked',reason=>console.log('kicked',String(reason).slice(0,120)));
 bot.on('error',e=>console.error(e.message));
 bot._client.on('action_bar',packet=>{if(packet.text)actionBars++});
@@ -26,7 +25,7 @@ async function run(){
  bot.chat('/music');await until(()=>bot.currentWindow?.slots?.[4],'main menu');
  let w=bot.currentWindow;
  console.log('Menu:',JSON.stringify(w.title).slice(0,190),'buttons:',w.slots.slice(0,54).filter(Boolean).length);
- assert.equal(w.slots[4].name,'paper','ItemsAdder menu expected');
+ assert.equal(w.slots[4].name,'compass','native search icon');
  await bot.clickWindow(4,0,0);
  await until(()=>!bot.currentWindow,'prompt');
  await wait(500);bot.chat('所念皆星河');

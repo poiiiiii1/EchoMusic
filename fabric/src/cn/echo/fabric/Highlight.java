@@ -7,6 +7,9 @@ import java.awt.image.BufferedImage;
 /** Draws the small overlay textures independently from the main player. */
 final class Highlight {
     static void paint(BufferedImage image,int width,int height,int argb){
+        paint(image,width,height,argb,false);
+    }
+    static void paint(BufferedImage image,int width,int height,int argb,boolean block){
         Graphics2D g=image.createGraphics();
         try{
             g.setComposite(AlphaComposite.Clear);
@@ -14,7 +17,7 @@ final class Highlight {
             g.setComposite(AlphaComposite.SrcOver);
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING,RenderingHints.VALUE_ANTIALIAS_ON);
             g.scale(image.getWidth()/(double)width,image.getHeight()/(double)height);
-            double corner=Math.min(19,Math.min(width,height));
+            double corner=block?0:width==height?width:Math.min(19,Math.min(width,height));
             g.setColor(new Color(argb,true));
             g.fill(new RoundRectangle2D.Double(0,0,width,height,corner,corner));
         }finally{

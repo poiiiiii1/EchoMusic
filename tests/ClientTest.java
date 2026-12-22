@@ -25,6 +25,13 @@ public class ClientTest {
         m.prefs.lyricMix=1;
         check(m.paired(m.displayedLines().get(0)).isEmpty(),"translation only");
         m.prefs.lyricMix=2;
+        var motionSignatures=new HashSet<String>();
+        for(String page:new String[]{"home","search","library","playlist","queue","lyrics","history","playback","settings","comments","detail","login"}){
+            var pose=PageMotion.enter(page,42,1);
+            check(motionSignatures.add(pose.dx+"/"+pose.dy+"/"+pose.scale),"unique motion "+page);
+            check(PageMotion.enter(page,420,1)==PageMotion.STILL&&PageMotion.enter(page,0,0)==PageMotion.STILL,"settle and disable "+page);
+            check(Math.abs(pose.inverseX(pose.x(884))-884)<=1&&Math.abs(pose.inverseY(pose.y(315))-315)<=1,"animated hit region "+page);
+        }
         var art=new Art(m);
         var im=new BufferedImage(1440,891,BufferedImage.TYPE_INT_ARGB);
         for(int zoom:new int[]{1,2,3}){
@@ -53,6 +60,34 @@ public class ClientTest {
         m.response(state);check(m.tier.equals("SVIP")&&m.logged,"member");
         state.addProperty("paused",false);state.addProperty("seq",4);m.response(state);
         check(!m.audio.paused,"resume status");
+        var logins=new ArrayList<JsonObject>();
+        var profile=new PlayerModel(logins::add,Runnable::run);
+        profile.connected=true;profile.prefs.theme=7;
+        var profileArt=new Art(profile);
+        var status=state.deepCopy();status.addProperty("rememberLogin",true);
+        status.addProperty("rememberEnabled",false);status.addProperty("savedLogin",false);status.addProperty("logged",false);
+        status.addProperty("paused",true);status.addProperty("seq",0);profile.response(status);
+        profile.page("login");profileArt.menu(im,0,0);
+        check(profileArt.click(919,323)&&profile.rememberSeq>0,"remember before scan");
+        JsonObject toggle=logins.get(logins.size()-1);
+        check(toggle.get("enabled").getAsBoolean()&&toggle.get("op").getAsString().equals("remember"),"opt-in packet");
+        toggle.addProperty("rememberEnabled",true);toggle.addProperty("savedLogin",false);
+        profile.response(toggle);check(profile.rememberEnabled&&!profile.savedLogin,"opt in without saved data");
+        profile.response(status);check(profile.rememberEnabled,"ignore stale state");
+        status.addProperty("logged",true);status.addProperty("rememberEnabled",true);status.addProperty("savedLogin",true);
+        status.addProperty("seq",profile.request+1);profile.response(status);
+        profileArt.menu(im,0,0);ImageIO.write(im,"png",new File("build/fabric/account34.png"));
+        check(profileArt.click(579,324)&&profile.rememberSeq>0,"remember after login");
+        toggle=logins.get(logins.size()-1);check(!toggle.get("enabled").getAsBoolean(),"opt-out packet");
+        toggle.addProperty("rememberEnabled",false);toggle.addProperty("savedLogin",false);
+        profile.response(toggle);check(profile.logged&&!profile.rememberEnabled&&!profile.savedLogin,"opt out keeps session");
+        status.addProperty("rememberLogin",false);status.addProperty("rememberEnabled",false);status.addProperty("savedLogin",false);
+        status.addProperty("seq",profile.request+2);profile.response(status);profileArt.menu(im,0,0);
+        check(!profileArt.click(919,323),"unavailable when server disallows persistence");
+        for(int theme=0;theme<Settings.THEMES.length;theme++){
+            profile.prefs.theme=theme;profile.page("settings");profileArt.menu(im,0,0);
+            check(profileArt.hoverAt(923,128)!=null,"theme chooser "+theme);
+        }
         var packets=new ArrayList<JsonObject>();
         var fallback=new PlayerModel(packets::add,Runnable::run);
         fallback.connected=true;fallback.prefs.quality=4;

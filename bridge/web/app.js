@@ -124,6 +124,7 @@ async function poll() {
     const track=data.serial!==model.serial,login=data.logged!==model.logged;
     anchor=(t0+performance.now())/2;
     Object.assign(model,data);
+    if($('auth').open)rememberControl();
     text('room','全服同步');$('live').firstElementChild.classList.add('on');
     text('loginText',model.logged?(model.member?.tier||'正在查询会员'):'扫码登录');
     if(changed) render();
@@ -159,7 +160,21 @@ for(const b of document.querySelectorAll('.tab')) b.onclick=()=>{
   currentLine=-2;animate();
 };
 for(const b of document.querySelectorAll('.close'))b.onclick=()=>b.closest('dialog').close();
+function rememberControl(){
+  $('rememberRow').hidden=!model.rememberLogin;
+  if(!$('remember').disabled)$('remember').checked=!!model.rememberEnabled;
+}
+$('remember').onchange=async e=>{
+  const input=e.target;
+  input.disabled=true;
+  try{
+    Object.assign(model,await api('remember',{enabled:input.checked}));
+    toast(model.rememberEnabled?'已开启记住登录':'仅本次连接有效');
+  }catch(err){toast(err.message)}
+  finally{input.disabled=false;rememberControl()}
+};
 async function showAuth() {
+  rememberControl();
   if(!key){hint('请在游戏中输入 /music login');return}
   const cycle=++qrCycle;
   if(!$('auth').open)$('auth').showModal();

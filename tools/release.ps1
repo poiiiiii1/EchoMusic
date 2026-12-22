@@ -12,7 +12,7 @@ foreach($check in $paper){
  $paperVersions[($api -replace '\.build\..+$','')]=$api
 }
 if($clients.Count -ne $targets.Count){throw 'Fabric outputs do not match the target list'}
-New-Item -ItemType Directory -Force "$package\client","$package\server\plugins","$package\licenses","$package\optional\ItemsAdder\contents" | Out-Null
+New-Item -ItemType Directory -Force "$package\client","$package\server\plugins","$package\licenses" | Out-Null
 $lines=@(
  '# Minecraft 版本清单',
  '',
@@ -36,7 +36,6 @@ foreach($target in ($targets | Sort-Object { [version]($_.Name+$(if($_.Name.Spli
 }
 Copy-Item -LiteralPath "dist\EchoMusic-$version.jar" -Destination "$package\server\plugins" -Force
 Copy-Item -LiteralPath README.md -Destination "$package\README.md" -Force
-Copy-Item -LiteralPath itemsadder\echomusic -Destination "$package\optional\ItemsAdder\contents" -Recurse -Force
 Copy-Item -LiteralPath @('fabric\resources\LGPL-2.0.txt','fabric\resources\THIRD-PARTY.txt') -Destination "$package\licenses" -Force
 $sources="$pwd\build\fabric\jlayer-sources.jar"
 if(!(Test-Path -LiteralPath $sources)){

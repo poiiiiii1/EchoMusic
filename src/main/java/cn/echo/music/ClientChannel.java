@@ -8,7 +8,7 @@ import org.bukkit.plugin.messaging.PluginMessageListener;
 
 final class ClientChannel implements PluginMessageListener {
     private static final String CHANNEL="echo:music";
-    private static final Set<String> OPS=new HashSet<>(Arrays.asList("hello","state","stream","solo","qr","check","member","logout","cancel","add","remove","search","skip","pause",
+    private static final Set<String> OPS=new HashSet<>(Arrays.asList("hello","state","stream","solo","qr","check","member","remember","logout","cancel","add","remove","search","skip","pause",
         "playlistSearch","library","playlistTracks","suggest","comments","recommend","cover","coverImage"));
     private final Map<UUID,Counter> players=new HashMap<>();
     private final EchoMusic plugin;
@@ -56,6 +56,11 @@ final class ClientChannel implements PluginMessageListener {
             }
             if(!c.connected)return;
             JsonObject d=new JsonObject();d.addProperty("op",op);
+            if(op.equals("remember")){
+                JsonPrimitive enabled=raw.getAsJsonPrimitive("enabled");
+                if(enabled==null||!enabled.isBoolean())return;
+                d.addProperty("enabled",enabled.getAsBoolean());
+            }
             if(op.equals("state"))d.addProperty("rev",raw.get("rev").getAsInt());
             if(op.equals("stream"))d.addProperty("serial",raw.get("serial").getAsInt());
             if((op.equals("stream")||op.equals("solo"))&&raw.has("br"))d.addProperty("br",raw.get("br").getAsInt());

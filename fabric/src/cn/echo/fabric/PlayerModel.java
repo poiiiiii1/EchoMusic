@@ -25,6 +25,9 @@ final class PlayerModel {
     final List<Song> history=new ArrayList<>();
     String screen="home",query="",note="",nick="",tier="",me="",loginStatus="",error="";
     boolean connected,admin,logged,muted,pending,solo,playback,rememberLogin,savedLogin;
+    boolean rememberEnabled,rememberAvailable;
+    int rememberSeq;
+    long rememberDeadline,rememberReply;
     int revision=-1,serial=-1,scroll,lyrics=2,dirty;
     long nextState,noticeUntil,nextCheck,transition,latestReply;
     int request,streamSeq,qrSeq,checkSeq,searchSeq,accountSeq,soloSeq,actualBitrate,coverVersion;
@@ -73,6 +76,9 @@ final class PlayerModel {
     void tick(){
         long ms=now();
         if(connected){
+            if(rememberSeq!=0&&ms>rememberDeadline){
+                rememberSeq=0;nextState=0;notice("未收到保存结果，正在核对登录设置");
+            }
             if(ms>=nextState){send("state","rev",String.valueOf(revision));nextState=ms+1450;}
             if(nextCheck>0 && ms>=nextCheck){nextCheck=0;checkSeq=send("check");}
             if(suggestDue!=0&&ms>=suggestDue){
@@ -111,6 +117,14 @@ final class PlayerModel {
     void cancelQr(){
         if(qrSeq!=0||checkSeq!=0)send("cancel");
         qrSeq=0;checkSeq=0;nextCheck=0;code=null;
+    }
+    void toggleRemember(){
+        if(!rememberAvailable||rememberSeq!=0)return;
+        JsonObject d=new JsonObject();
+        rememberSeq=++request;rememberDeadline=now()+4500;
+        d.addProperty("op","remember");d.addProperty("seq",rememberSeq);
+        d.addProperty("enabled",!rememberEnabled);
+        sender.accept(d);dirty++;
     }
     void qr(){
         nextCheck=0;checkSeq=0;code=null;loginStatus="正在获取二维码…";qrSeq=send("qr");dirty++;
@@ -337,6 +351,14 @@ final class PlayerModel {
             }
             return;
         }
+        if(op.equals("remember")){
+            if(seq!=rememberSeq||seq<=0)return;
+            rememberSeq=0;rememberReply=seq;nextState=0;dirty++;
+            if(d.has("error")){notice(str(d,"error"));return;}
+            rememberEnabled=d.get("rememberEnabled").getAsBoolean();
+            savedLogin=d.get("savedLogin").getAsBoolean();
+            return;
+        }
         if(library.response(op,seq,d)){dirty++;return;}
         if((op.equals("stream")&&seq!=streamSeq)||(op.equals("solo")&&seq!=soloSeq)||(op.equals("qr")&&seq!=qrSeq)||
            (op.equals("check")&&seq!=checkSeq)||(op.equals("search")&&seq!=searchSeq))return;
@@ -352,6 +374,7 @@ final class PlayerModel {
         }
         switch(op){
             case "ready": {
+                rememberSeq=0;rememberReply=0;rememberAvailable=false;
                 connected=true;revision=-1;serial=-1;nextState=0;latestReply=0;
                 solo=false;resetQuality();resetTrack(null,Collections.emptyList());
                 library.clear();history.clear();
@@ -364,12 +387,16 @@ final class PlayerModel {
                 latestReply=seq;
                 int r=d.get("rev").getAsInt(),next=d.get("serial").getAsInt();
                 boolean switched=serial!=next,wasLogged=logged;
-                boolean wasRemembering=rememberLogin,wasSaved=savedLogin;
+                boolean wasRemembering=rememberLogin,wasSaved=savedLogin,wasEnabled=rememberEnabled,wasAvailable=rememberAvailable;
                 String previousTier=tier,previousNick=nick;
                 boolean wasAdmin=admin,hadPlayback=playback;
                 logged=d.get("logged").getAsBoolean();admin=d.get("admin").getAsBoolean();me=str(d,"me");
                 rememberLogin=d.has("rememberLogin")&&d.get("rememberLogin").getAsBoolean();
-                savedLogin=d.has("savedLogin")&&d.get("savedLogin").getAsBoolean();
+                if(seq>=rememberReply){
+                    rememberAvailable=rememberLogin&&d.has("rememberEnabled");
+                    savedLogin=d.has("savedLogin")&&d.get("savedLogin").getAsBoolean();
+                    rememberEnabled=rememberAvailable?d.get("rememberEnabled").getAsBoolean():rememberLogin;
+                }
                 playback=d.has("playback")&&d.get("playback").getAsInt()>=1;
                 qualityLevels=d.has("qualityLevels")&&d.get("qualityLevels").getAsInt()>=1;
                 discovery=d.has("discover")&&d.get("discover").getAsInt()>=1;
@@ -382,7 +409,7 @@ final class PlayerModel {
                 if(!wasLogged&&logged&&screen.equals("library"))browsePage(0);
                 if(!logged){tier="";nick="";}else memberData(d);
                 if(wasLogged!=logged||wasAdmin!=admin||hadPlayback!=playback||wasRemembering!=rememberLogin||
-                   wasSaved!=savedLogin||!previousTier.equals(tier)||!previousNick.equals(nick))dirty++;
+                   wasEnabled!=rememberEnabled||wasAvailable!=rememberAvailable||wasSaved!=savedLogin||!previousTier.equals(tier)||!previousNick.equals(nick))dirty++;
                 if(d.has("track")){
                     dirty++;
                     queue=Arrays.asList(gson.fromJson(d.get("queue"),Song[].class));
@@ -439,7 +466,7 @@ final class PlayerModel {
                 if(status==803){
                     qrSeq=checkSeq=0;nextCheck=0;code=null;nextState=0;
                     savedLogin=d.has("savedLogin")&&d.get("savedLogin").getAsBoolean();
-                    page("home");notice(savedLogin?"登录已保存，下次进服自动恢复":"登录成功，正在查询会员权益");
+                    page("home");notice(savedLogin?"登录已保存，下次进服自动恢复":rememberEnabled?"未能保存授权，本次登录仍有效":"登录成功，仅本次连接有效");
                 }else if(status==801||status==802){
                     if(status==802)loginStatus="已扫码，请在手机上确认";
                     nextCheck=now()+2400;
@@ -448,7 +475,7 @@ final class PlayerModel {
             break;
             case "member": {memberData(d);notice(tier.isEmpty()?"会员状态待确认":tier);nextState=0;}
             break;
-            case "logout": {savedLogin=false;library.clear();history.clear();page("home");nextState=0;notice("已退出网易云账号");}
+            case "logout": {rememberEnabled=savedLogin=false;library.clear();history.clear();page("home");nextState=0;notice("已退出网易云账号");}
             break;
             default: {if(d.has("message"))notice(str(d,"message"));nextState=0;}
         }

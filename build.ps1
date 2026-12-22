@@ -1,4 +1,4 @@
-param([string]$Server = "$env:USERPROFILE\Desktop\minecraft",[string]$JavaHome = "$env:USERPROFILE\.jdks\ms-21.0.12.1", [switch]$Art)
+param([string]$Server = "$env:USERPROFILE\Desktop\minecraft",[string]$JavaHome = "$env:USERPROFILE\.jdks\ms-21.0.12.1")
 $ErrorActionPreference='Stop'
 Set-Location $PSScriptRoot
 $javac=Join-Path $JavaHome 'bin\javac.exe'
@@ -7,10 +7,6 @@ if(!(Test-Path $javac)) {$javac='javac'; $jar='jar'}
 function Assert-Result { if($LASTEXITCODE -ne 0){throw "Command failed ($LASTEXITCODE)"} }
 New-Item -ItemType Directory -Force build\classes,dist | Out-Null
 if(!(Test-Path 'bridge\node_modules\NeteaseCloudMusicApi')){ npm ci --prefix bridge --ignore-scripts --no-audit --no-fund; Assert-Result }
-if($Art){
- if(!(Test-Path 'tools\node_modules\@resvg')){ npm ci --prefix tools --ignore-scripts --no-audit --no-fund; Assert-Result }
- node tools\art.cjs; Assert-Result
-}
 $cp=(Get-ChildItem "$Server\libraries" -Recurse -File -Filter '*.jar' | Where-Object Name -Match 'paper-(mojang)?api|adventure-|bungeecord-chat|examination|gson-|guava|snakeyaml' | ForEach-Object FullName) -join ';'
 & $javac --release 11 -encoding UTF-8 -classpath $cp -proc:none -d build\classes (Get-ChildItem src\main\java -Filter *.java -Recurse).FullName
 Assert-Result

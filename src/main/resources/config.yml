@@ -9,14 +9,12 @@ web:
 # Node.js 20 或更新版本。也可填写 node.exe 的完整路径。
 node: 'node'
 accounts:
-  # 按已验证的 Minecraft UUID 加密保留扫码授权。
+  # 允许玩家选择按已验证的 Minecraft UUID 加密保留扫码授权。
   remember-login: true
   # 仅在受保护的代理转发已验证玩家身份，且无法绕过代理直连后端时开启。
   trusted-proxy: false
   # 仅用于监听回环地址的本机测试服。玩家也必须从本机连接。
   allow-loopback-offline: false
-# ItemsAdder 已安装且玩家成功加载资源包时启用
-itemsadder: true
 # off 关闭、mini 仅动态歌词、full 显示进度和动态歌词
 lyrics-default: 'off'
 queue:

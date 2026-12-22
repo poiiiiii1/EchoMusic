@@ -51,13 +51,16 @@ function named(s,k){
  if(k<200){
   s=s.replaceAll('net.minecraft.client.gui.DrawContext','net.minecraft.client.util.math.MatrixStack').replaceAll('DrawContext','MatrixStack');
   s=s.replaceAll('ctx.fill(', 'net.minecraft.client.gui.DrawableHelper.fill(ctx,');
-  s=s.replace('ctx.drawTexture(id,left,top,w,h,0f,0f,tw,th,tw,th);',(k<170?'mc.getTextureManager().bindTexture(id);':'RenderSystem.setShaderTexture(0,id);')+'\n        net.minecraft.client.gui.DrawableHelper.drawTexture(ctx,left,top,w,h,0f,0f,tw,th,tw,th);');
+  s=s.replace('ctx.drawTexture(id,left,top,w,h,0f,0f,tw,th,tw,th);',(k<170?'MinecraftClient.getInstance().getTextureManager().bindTexture(id);':'RenderSystem.setShaderTexture(0,id);')+'\n        net.minecraft.client.gui.DrawableHelper.drawTexture(ctx,left,top,w,h,0f,0f,tw,th,tw,th);');
  }
+ if(k<170)s=s.replaceAll('RenderSystem.setShaderColor(', 'RenderSystem.color4f(');
  if(k<=170)s=s.replace('mc.setScreen(','mc.openScreen(').replace('data.setColor(','data.setPixelColor(');
  if(k<=180)s=s.replace('shouldPause()','isPauseScreen()');
  if(k<182)s=s.replaceAll('close()','onClose()');
  if(k>=212)s=s.replace('RenderSystem.enableBlend();RenderSystem.defaultBlendFunc();','').replace('RenderSystem.disableBlend();','').replace('ctx.drawTexture(id,left,top,w,h,0f,0f,','ctx.drawTexture('+(k>=216?'net.minecraft.client.gl.RenderPipelines.GUI_TEXTURED':'net.minecraft.client.render.RenderLayer::getGuiTextured')+',id,left,top,0f,0f,w,h,')
   .replace('data.setColor(x,y,(v&0xff00ff00)|((v&255)<<16)|((v>>>16)&255));','data.setColorArgb(x,y,v);');
+ if(k>=212)s=s.replace('RenderSystem.setShaderColor(1,1,1,a);','int tint=(Math.round(255*a)<<24)|0xffffff;')
+  .replace('RenderSystem.setShaderColor(1,1,1,1);','').replace('w,h,tw,th,tw,th);','w,h,tw,th,tw,th,tint);');
  if(k>=215)s=s.replace('new NativeImageBackedTexture(tw,th,false)','new NativeImageBackedTexture("EchoMusic",tw,th,false)').replace('texture.setFilter(true,false);','');
  if(k>=219)s=inputEvents(s,false).replace('"category.echomusic"', 'KeyBinding.Category.create(net.minecraft.util.Identifier.of("echomusic","music"))');
  return s;
@@ -98,13 +101,15 @@ function modern(s,k){
   .replace('registerTexture(id,texture)','register(id,texture)').replace('destroyTexture(id)','release(id)').replace('texture.getImage()','texture.getPixels()')
   .replace('data.setColor(','data.setPixelABGR(').replace('texture.setFilter(true,false);','')
   .replace('RenderSystem.enableBlend();RenderSystem.defaultBlendFunc();','').replace('RenderSystem.disableBlend();','')
-  .replace('ctx.drawTexture(id,left,top,w,h,0f,0f,tw,th,tw,th);','ctx.blit(id,left,top,left+w,top+h,0f,1f,0f,1f);');
+  .replace('RenderSystem.setShaderColor(1,1,1,a);', 'int tint=(Math.round(255*a)<<24)|0xffffff;')
+  .replace('RenderSystem.setShaderColor(1,1,1,1);','')
+  .replace('ctx.drawTexture(id,left,top,w,h,0f,0f,tw,th,tw,th);','ctx.blit(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED,id,left,top,0f,0f,w,h,tw,th,tw,th,tint);');
  if(k>=264)s=s.replace('private DynamicTexture texture;', 'private NativeImage texture;\n    private com.mojang.renderpearl.api.textures.GpuTexture gpu;\n    private com.mojang.renderpearl.api.textures.GpuTextureView view;')
   .replace('texture=new DynamicTexture("EchoMusic",tw,th,false);','texture=new NativeImage(tw,th,false);')
-  .replace('mc.getTextureManager().register(id,texture);','gpu=RenderSystem.getDevice().createTexture("EchoMusic",com.mojang.renderpearl.api.textures.GpuTexture.USAGE_COPY_DST|com.mojang.renderpearl.api.textures.GpuTexture.USAGE_TEXTURE_BINDING,com.mojang.renderpearl.api.GpuFormat.RGBA8_UNORM,tw,th,1,1);\n            view=RenderSystem.getDevice().createTextureView(gpu);')
+  .replace('mc.getTextureManager().register(id,texture);','gpu=RenderSystem.getDevice().createTexture("EchoMusic",com.mojang.renderpearl.api.textures.GpuTexture.USAGE_COPY_DST|com.mojang.renderpearl.api.textures.GpuTexture.USAGE_TEXTURE_BINDING,com.mojang.renderpearl.api.GpuFormat.RGBA8_UNORM,tw,th,1,1);\n            view=RenderSystem.getDevice().createTextureView(gpu);\n            mc.getTextureManager().registerProvider(id,new ExternalTextureProvider(new TextureResources(gpu,view,RenderSystem.getSamplerCache().getClampToEdge(com.mojang.renderpearl.api.textures.FilterMode.LINEAR))));')
   .replace('texture.getPixels()', 'texture').replace('texture.upload();','texture.writeToGpuTexture(RenderSystem.getDevice().createCommandEncoder(),gpu);')
-  .replace('ctx.blit(id,','ctx.blit(view,RenderSystem.getSamplerCache().getClampToEdge(com.mojang.renderpearl.api.textures.FilterMode.LINEAR),')
-  .replace('Minecraft.getInstance().getTextureManager().release(id);','{view.close();gpu.close();texture.close();}');
+  .replace('net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED','net.minecraft.client.gui.GuiPipeline.TEXTURED')
+  .replace('Minecraft.getInstance().getTextureManager().release(id);','{Minecraft.getInstance().getTextureManager().release(id);view.close();gpu.close();texture.close();}');
  return s;
 }
 async function build(v){
