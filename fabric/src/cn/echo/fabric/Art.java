@@ -247,7 +247,7 @@ final class Art {
             case "settings":return "外观与歌词";
             case "playback":return "播放设置";
             case "lyrics":return "歌词";
-            case "comments":return "网易云评论";
+            case "comments":return m.expandedComment==null?"歌曲评论":"评论详情";
             case "login":return "网易云音乐账号";
             default:return m.track==null?"发现音乐":"正在播放";
         }
@@ -608,46 +608,173 @@ final class Art {
         int width=home?581:718,height=home?53:341;
         palette();start(image,width,height);lyricBlock(0,0,width,height,home?0:3);g.dispose();
     }
+    private static final java.time.format.DateTimeFormatter DATE=java.time.format.DateTimeFormatter.ofPattern("yyyy.MM.dd");
+    private static String commentDate(long time){
+        if(time<=0)return "";
+        return DATE.format(java.time.Instant.ofEpochMilli(time).atZone(java.time.ZoneId.systemDefault()));
+    }
+    private static String compact(long value){
+        if(value<10000)return Long.toString(value);
+        long unit=value>=100000000?100000000:10000;
+        long tenth=value/(unit/10)%10;
+        return value/unit+(tenth==0?"":"."+tenth)+(unit==10000?"万":"亿");
+    }
     private void commentsPage(){
         if(m.track==null){empty("播放一首歌曲后可查看评论",265);return;}
-        label(m.track.name()+"  ·  "+m.track.artist(),224,79,738,16,muted);
         if(!m.discovery){empty("服务器需要更新才能查看评论",265);return;}
-        if(m.expandedComment!=null){
-            commentDetail(m.expandedComment);return;
+        if(m.expandedComment==null){
+            if(m.commentTotal>0)label(compact(m.commentTotal)+" 条",344,45,276,15,muted);
+            switcher("commentSort",711,19,217,36,new String[]{"热门","最新"},m.hotComments?0:1,i->m.commentSort(i==0));
+        }else button(813,19,115,36,"返回评论",false,m::back);
+        glass(220,67,765,65,16,surface,m.prefs.dark()?152:205);
+        Shape old=g.getClip();
+        g.clip(new RoundRectangle2D.Float(222,69,761,60,radius(29),radius(29)));
+        BufferedImage blur=softCover();
+        if(blur!=null){
+            g.setComposite(AlphaComposite.SrcOver.derive(m.prefs.dark()?.22f:.14f));
+            g.drawImage(blur,220,67,985,132,3,6,21,18,null);
+            g.setComposite(AlphaComposite.SrcOver);
         }
-        switcher("commentSort",222,95,252,35,new String[]{"热门","最新"},m.hotComments?0:1,i->m.commentSort(i==0));
-        label(m.commentTotal+" 条评论",492,117,172,13,muted);
-        button(866,95,112,35,"返回歌词",false,()->m.page("lyrics"));
+        g.setPaint(new GradientPaint(221,69,alpha(m.prefs.hue(0),39),947,132,alpha(m.prefs.hue(2),23)));
+        g.fillRect(220,67,765,65);g.setClip(old);
+        cover(232,76,46,9);
+        strong(m.track.name(),291,94,521,17,ink);
+        label(m.track.artist(),292,115,521,13,muted);
+        hit(231,75,590,48,()->m.page("lyrics"));
+        button(841,82,127,34,"查看歌词",false,()->m.page("lyrics"));
+
+        glass(220,142,765,326,17,surface,m.prefs.dark()?121:177);
+        if(m.expandedComment!=null){commentDetail(m.expandedComment);return;}
         List<Comment> rows=m.comments.rows;
         if(!m.comments.error.isEmpty()){
-            empty(m.comments.error,274);
-            button(546,299,122,34,"重新读取",false,()->m.readComments(m.comments.offset));
-        }else if(rows.isEmpty()){
-            empty(m.comments.request!=0?"正在读取评论…":"暂无评论",274);
-        }else{
-            int start=scroll(rows.size(),4);
-            for(int i=start;i<Math.min(start+4,rows.size());i++){
-                Comment c=rows.get(i);int y=142+(i-start)*79;
-                glass(223,y,755,73,13,surface,m.prefs.dark()?126:190);
-                round(236,y+12,28,28,14,alpha(accent,m.prefs.dark()?74:36));
-                String first=c.author==null||c.author.isEmpty()?"乐":c.author.substring(0,c.author.offsetByCodePoints(0,1));
-                center(first,236,y+31,28,13,tint);
-                strong(c.author,275,y+23,543,14,ink);
-                label("赞 "+c.likes,841,y+22,117,13,tint);
-                wrap(c.text,275,y+43,670,14,ink,2);
-                hit(223,y,755,73,()->{m.expandedComment=c;m.dirty++;});
+            empty(m.comments.error,279);
+            button(537,306,132,34,"重新读取",false,()->m.readComments(m.requestedOffset));
+            return;
+        }
+        if(rows.isEmpty()){
+            empty(m.loadingComments()?"正在读取评论…":m.hotComments?"还没有热评，看看最新留言吧":"还没有人留言",304);
+            if(!m.loadingComments()&&!m.hotComments&&m.comments.offset>0)button(540,334,126,34,"上一页",false,()->m.turnComments(-1));
+            return;
+        }
+        int start=scroll(rows.size(),COMMENT_ROWS);
+        int end=Math.min(start+COMMENT_ROWS,rows.size());
+        for(int i=start;i<end;i++){
+            Comment c=rows.get(i);int y=143+(i-start)*81;
+            if(i>start)round(287,y,672,1,0,alpha(muted,45));
+            author(c,238,y+13,34);
+            strong(c.author,287,y+26,348,14,ink);
+            label(commentDate(c.time),669,y+25,130,12,muted);
+            hearts(c.likes,863,y+19);
+            wrap(c.text,287,y+49,658,15,ink,2);
+            if(!m.loadingComments())hit(227,y+2,741,78,()->m.openComment(c));
+        }
+        scrollMark(start,rows.size(),COMMENT_ROWS,151,307);
+        String range=(m.hotComments?"热评  ":"最新  ")+(m.comments.offset+start+1)+" – "+(m.comments.offset+end);
+        if(m.hotComments)range+="  /  "+rows.size();
+        else if(m.commentTotal>0)range+="  /  "+m.commentTotal;
+        commentFooter(m.loadingComments()?"正在读取评论…":range);
+    }
+    private void author(Comment c,int x,int y,int size){
+        String name=c.author==null||c.author.isEmpty()?"乐":c.author;
+        int hue=m.prefs.hue(Math.floorMod(name.hashCode(),3));
+        int base=mix(surface,hue,m.prefs.dark()?.36:.32);
+        round(x,y,size,size,size/2,color(base));
+        if(m.prefs.blocks()){
+            fill(x+2,y+2,size-4,2,0,hue);
+            round(x+2,y+size-4,size-4,2,0,alpha(0x051e1d,87));
+        }
+        center(name.substring(0,name.offsetByCodePoints(0,1)),x,y+size/2+5,size,15,ink);
+    }
+    private void hearts(long likes,int x,int y){
+        int pink=m.prefs.dark()?0xffa7ae:0xc44c68;
+        Path2D heart=new Path2D.Float();
+        heart.moveTo(x+7,y+7);
+        heart.curveTo(x-10,y-4,x+3,y-11,x+7,y-4);
+        heart.curveTo(x+11,y-11,x+24,y-4,x+7,y+7);
+        g.setColor(color(pink));g.fill(heart);
+        label(m.expandedComment!=null?Long.toString(likes):compact(likes),x+22,y+5,77,13,muted);
+    }
+    private void scrollMark(int first,int all,int visible,int top,int height){
+        if(all<=visible)return;
+        int length=Math.max(24,height*visible/all);
+        int y=top+(height-length)*first/(all-visible);
+        round(974,top,3,height,2,alpha(muted,37));
+        round(974,y,3,length,2,alpha(tint,155));
+    }
+    private void commentFooter(String status){
+        label(status,228,498,455,14,muted);
+        if(m.turnAvailable(-1))button(746,476,108,34,"上一页",false,()->m.turnComments(-1));
+        if(m.turnAvailable(1))button(867,476,108,34,"下一页",false,()->m.turnComments(1));
+    }
+    private Comment measuredComment;
+    private java.awt.font.FontRenderContext measuredContext;
+    private List<String> measuredLines;
+    private boolean quote;
+    private void commentDetail(Comment c){
+        author(c,242,159,40);
+        strong(c.author,296,176,515,17,ink);
+        label(commentDate(c.time),297,196,377,13,muted);
+        hearts(c.likes,863,178);
+        round(242,213,716,1,0,alpha(muted,50));
+        if(c!=measuredComment||!g.getFontRenderContext().equals(measuredContext)){
+            measuredContext=g.getFontRenderContext();measuredComment=c;
+            g.setFont(fonts.computeIfAbsent(42,k->new Font(FACE,Font.PLAIN,21)));
+            measuredLines=commentLines(c.text,586);
+            quote=measuredLines.size()<=4;
+            if(!quote){
+                g.setFont(fonts.computeIfAbsent(34,k->new Font(FACE,Font.PLAIN,17)));
+                measuredLines=commentLines(c.text,699);
             }
         }
-        if(!m.hotComments&&m.comments.offset>0)
-            button(229,473,93,31,"上一页",false,()->m.readComments(m.comments.offset-10));
-        if(!m.hotComments&&m.comments.more)
-            button(876,473,93,31,"下一页",false,()->m.readComments(m.comments.offset+10));
+        List<String> lines=measuredLines;
+        int visible=8;
+        m.detailMax=Math.max(0,lines.size()-visible);
+        m.detailScroll=Math.min(m.detailScroll,m.detailMax);
+        int end=Math.min(lines.size(),m.detailScroll+visible);
+        if(quote){
+            Shape clip=g.getClip();g.clip(new RoundRectangle2D.Float(224,216,757,247,radius(25),radius(25)));
+            haze(290,411,234,m.prefs.hue(2));haze(920,281,221,m.prefs.hue(1));g.setClip(clip);
+            int quoteColor=mix(surface,tint,.63);
+            center("“",254,300,60,54,quoteColor);
+            center("”",893,432,60,54,quoteColor);
+            int y=346-17*(lines.size()-1);
+            for(int i=0;i<lines.size();i++)labelCentered(lines.get(i),305,y+i*34,596,21,ink);
+        }else{
+            for(int i=m.detailScroll;i<end;i++)
+                label(lines.get(i),251,247+(i-m.detailScroll)*28,705,17,ink);
+            scrollMark(m.detailScroll,lines.size(),visible,225,220);
+        }
+        int index=m.comments.rows.indexOf(c);
+        int count=m.comments.rows.size();
+        if(lines.size()>visible)commentFooter("第 "+(m.detailScroll+1)+" – "+end+" 行  /  "+lines.size()+" 行");
+        else{
+            String status=m.hotComments?"热评  "+(index+1)+"  /  "+count:"最新  第 "+(m.comments.offset+index+1)+" 条";
+            label(status,228,498,445,14,muted);
+            if(index>0)button(746,476,108,34,"上一条",false,()->m.adjacentComment(-1));
+            if(index<count-1)button(867,476,108,34,"下一条",false,()->m.adjacentComment(1));
+        }
     }
-    private void commentDetail(Comment c){
-        button(224,99,108,35,"返回评论",false,()->{m.expandedComment=null;m.dirty++;});
-        glass(220,150,766,363,16,surface,m.prefs.dark()?139:173);
-        strong(c.author,241,183,552,18,ink);label("赞 "+c.likes,857,183,100,14,tint);
-        wrap(c.text,242,210,715,14,ink,17);
+    private List<String> commentLines(String value,int width){
+        List<String> result=new ArrayList<>();
+        FontMetrics metrics=g.getFontMetrics();
+        for(String paragraph:value.split("\n",-1)){
+            if(paragraph.isEmpty()){result.add("");continue;}
+            int start=0;
+            while(start<paragraph.length()){
+                int end=start;
+                while(end<paragraph.length()){
+                    int next=paragraph.offsetByCodePoints(end,1);
+                    if(end>start&&metrics.stringWidth(paragraph.substring(start,next))>width)break;
+                    end=next;
+                }
+                if(end<paragraph.length()&&"，。？！、：；）”》".indexOf(paragraph.charAt(end))>=0){
+                    int before=paragraph.offsetByCodePoints(end,-1);
+                    if(before>start)end=before;
+                }
+                result.add(paragraph.substring(start,end));start=end;
+            }
+        }
+        return result;
     }
     private void wrap(String s,int x,int baseline,int width,int size,int color,int count){
         g.setFont(fonts.computeIfAbsent(size*2,key->new Font(FACE,Font.PLAIN,size)));

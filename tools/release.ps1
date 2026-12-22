@@ -1,10 +1,11 @@
 $ErrorActionPreference='Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
 $version=(Get-Content fabric/resources/fabric.mod.json -Raw | ConvertFrom-Json).version
+$serverVersion=(Select-String -Path src\main\resources\plugin.yml -Pattern '^version:\s+(.+)$').Matches[0].Groups[1].Value.Trim()
 $package="$pwd\dist\EchoMusic-$version"
 $clients=Get-ChildItem -LiteralPath "dist\Fabric-$version" -File -Filter '*.jar'
 $targets=Get-ChildItem -LiteralPath 'build\matrix' -Directory | Where-Object {Test-Path "$($_.FullName)\target.json"}
-$paper=Get-Content -LiteralPath "build\paper-checks-$version.txt"
+$paper=Get-Content -LiteralPath "build\paper-checks-$serverVersion.txt"
 $paperVersions=@{}
 foreach($check in $paper){
  if($check -notmatch '^([\d.]+(?:\.build\.\d+-\w+)?) PASS$'){throw "Paper build check incomplete. $check"}
@@ -16,7 +17,7 @@ New-Item -ItemType Directory -Force "$package\client","$package\server\plugins",
 $lines=@(
  '# Minecraft 版本清单',
  '',
- 'Paper 使用同一份服务端插件。其他 Minecraft 版本的 Fabric 实例需要对应的一份客户端模组以及该版本的 Fabric API。',
+ "本包使用 EchoMusic 服务端 $serverVersion 和 Fabric 模组 $version。请按游戏完整版本号安装模组和对应版本的 Fabric API。",
  '',
  '1.21.1 使用真实的 Paper 和 Fabric 调试实例验证。表中其余版本经过对应游戏和 API 的编译检查。Java 列为 Fabric 客户端最低版本，Paper 的 Java 要求以其构建为准。',
  '',
@@ -34,7 +35,7 @@ foreach($target in ($targets | Sort-Object { [version]($_.Name+$(if($_.Name.Spli
  $lines+="| $($m.id) | $($m.api) | $($m.java) | $p |"
  Copy-Item -LiteralPath $client -Destination "$package\client" -Force
 }
-Copy-Item -LiteralPath "dist\EchoMusic-$version.jar" -Destination "$package\server\plugins" -Force
+Copy-Item -LiteralPath "dist\EchoMusic-$serverVersion.jar" -Destination "$package\server\plugins" -Force
 Copy-Item -LiteralPath README.md -Destination "$package\README.md" -Force
 Copy-Item -LiteralPath @('fabric\resources\LGPL-2.0.txt','fabric\resources\THIRD-PARTY.txt') -Destination "$package\licenses" -Force
 $sources="$pwd\build\fabric\jlayer-sources.jar"

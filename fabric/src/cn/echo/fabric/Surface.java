@@ -57,6 +57,7 @@ final class Surface {
         RenderSystem.disableBlend();
         RenderSystem.setShaderColor(1,1,1,1);
     }
+    BufferedImage pixels(){return canvas;}
     void release(){
         if(texture!=null)MinecraftClient.getInstance().getTextureManager().destroyTexture(id);
         texture=null;canvas=null;

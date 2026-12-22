@@ -35,7 +35,14 @@ final class PlayerModel {
     int suggestSeq;
     boolean qualityLevels;
     boolean discovery,hotComments=true;
-    final Library.Page<Comment> comments=new Library.Page<>();
+    static final int COMMENT_ROWS=4;
+    private final Library.Page<Comment> hot=new Library.Page<>(),recent=new Library.Page<>();
+    Library.Page<Comment> comments=hot;
+    private int hotPosition,recentPosition;
+    int detailScroll,detailMax,requestedOffset;
+    private long nextCommentRequest;
+    private boolean commentDue;
+    boolean loadingComments(){return commentDue||comments.request!=0;}
     String commentTrack="";
     long commentTotal;
     Comment expandedComment;
@@ -76,6 +83,7 @@ final class PlayerModel {
     void tick(){
         long ms=now();
         if(connected){
+            if(commentDue&&ms>=nextCommentRequest)sendComments();
             if(rememberSeq!=0&&ms>rememberDeadline){
                 rememberSeq=0;nextState=0;notice("未收到保存结果，正在核对登录设置");
             }
@@ -106,13 +114,24 @@ final class PlayerModel {
             }
         }
     }
+    String pageId(){
+        if(!screen.equals("comments"))return screen;
+        if(expandedComment!=null)return "detail-"+comments.rows.indexOf(expandedComment);
+        return (hotComments?"hot-":"latest-")+comments.offset;
+    }
     void page(String value){
+        if(screen.equals("comments")){
+            saveCommentsPosition();expandedComment=null;
+        }
         if(screen.equals("login")&&!value.equals("login"))cancelQr();
         screen=value;scroll=0;dirty++;
         if(screen.equals("login")&&!logged&&qrSeq==0)qr();
         if(screen.equals("library")&&library.available&&logged&&!library.mine.loaded)browsePage(0);
         if(screen.equals("home")&&discovery&&!library.recommended.loaded&&library.recommended.error.isEmpty())recommend();
-        if(screen.equals("comments")&&track!=null&&!track.id().equals(commentTrack))readComments(0);
+        if(screen.equals("comments")&&track!=null){
+            scroll=hotComments?hotPosition:recentPosition;
+            if(!track.id().equals(commentTrack)||(!comments.loaded&&!loadingComments()))readComments(0);
+        }
     }
     void cancelQr(){
         if(qrSeq!=0||checkSeq!=0)send("cancel");
@@ -159,17 +178,70 @@ final class PlayerModel {
         library.recommended.error="";
         library.recommended.request=send("recommend");dirty++;
     }
+    private void clearComments(){
+        hot.reset();recent.reset();hotPosition=recentPosition=0;
+        commentDue=false;expandedComment=null;commentTrack="";commentTotal=0;
+        if(screen.equals("comments"))scroll=0;
+    }
+    private void saveCommentsPosition(){
+        if(hotComments)hotPosition=scroll;else recentPosition=scroll;
+    }
     void readComments(int offset){
         if(!discovery||track==null||offset<0||offset>2000)return;
-        if(!track.id().equals(commentTrack)){comments.reset();commentTrack=track.id();}
-        if(comments.request!=0)return;
-        expandedComment=null;scroll=0;comments.error="";
-        comments.request=send("comments","id",commentTrack,"offset",Integer.toString(offset),"sort",hotComments?"hot":"recent");
+        if(!track.id().equals(commentTrack)){clearComments();commentTrack=track.id();}
+        if(loadingComments())return;
+        expandedComment=null;comments.error="";requestedOffset=offset;
+        if(now()<nextCommentRequest)commentDue=true;else sendComments();
         dirty++;
     }
-    void commentSort(boolean hot){
-        if(hotComments==hot)return;
-        hotComments=hot;comments.reset();readComments(0);
+    private void sendComments(){
+        commentDue=false;nextCommentRequest=now()+680;
+        comments.request=send("comments","id",commentTrack,"offset",Integer.toString(requestedOffset),"sort",hotComments?"hot":"recent");
+    }
+    void commentSort(boolean popular){
+        if(hotComments==popular)return;
+        saveCommentsPosition();
+        // Ignore a late response for the previous tab, retaining its last loaded rows.
+        comments.request=0;commentDue=false;expandedComment=null;
+        hotComments=popular;comments=popular?hot:recent;
+        scroll=popular?hotPosition:recentPosition;
+        requestedOffset=comments.offset;
+        if(!comments.loaded)readComments(0);
+        dirty++;
+    }
+    void openComment(Comment row){
+        if(loadingComments())return;
+        expandedComment=row;detailScroll=detailMax=0;dirty++;
+    }
+    void adjacentComment(int direction){
+        if(expandedComment==null)return;
+        int next=comments.rows.indexOf(expandedComment)+direction;
+        if(next<0||next>=comments.rows.size())return;
+        scroll=Math.max(next-COMMENT_ROWS+1,Math.min(next,scroll));
+        openComment(comments.rows.get(next));
+    }
+    void scrollComments(int amount){
+        int before=expandedComment==null?scroll:detailScroll;
+        if(expandedComment!=null){
+            detailScroll=Math.max(0,Math.min(detailMax,detailScroll+amount));
+        }else if(!loadingComments()){
+            int last=Math.max(0,comments.rows.size()-COMMENT_ROWS);
+            scroll=Math.max(0,Math.min(last,scroll+amount));
+        }
+        if((expandedComment==null?scroll:detailScroll)!=before)dirty++;
+    }
+    boolean turnAvailable(int direction){
+        if(loadingComments())return false;
+        if(expandedComment!=null)return direction<0?detailScroll>0:detailScroll<detailMax;
+        if(direction<0)return scroll>0||(!hotComments&&comments.offset>0);
+        return scroll+COMMENT_ROWS<comments.rows.size()||(!hotComments&&comments.more&&comments.offset<2000);
+    }
+    void turnComments(int direction){
+        if(!turnAvailable(direction))return;
+        if(expandedComment!=null){scrollComments(8*direction);return;}
+        if(direction<0?scroll>0:scroll+COMMENT_ROWS<comments.rows.size()){
+            scrollComments(direction*COMMENT_ROWS);
+        }else readComments(comments.offset+10*direction);
     }
     Library.Page<?> browsePage(){
         if(screen.equals("library"))return library.mine;
@@ -287,7 +359,7 @@ final class PlayerModel {
         coverSeq=trackImageRequest=0;coverUrl="";int version=++coverVersion;
         if(track!=null&&artworkRelay)trackImageRequest=send("coverImage","id",track.id(),"kind","track");
         else directTrackCover(version);
-        comments.reset();expandedComment=null;commentTrack="";
+        clearComments();
         if(screen.equals("comments")&&track!=null)readComments(0);
     }
     void lyrics(String value){
@@ -340,7 +412,11 @@ final class PlayerModel {
             comments.request=0;
             comments.error=str(d,"error");
             if(comments.error.isEmpty()){
+                boolean backward=requestedOffset<comments.offset;
                 comments.accept(d,gson.fromJson(d.get("comments"),Comment[].class));
+                int start=backward?Math.max(0,comments.rows.size()-COMMENT_ROWS):0;
+                if(screen.equals("comments"))scroll=start;
+                if(hotComments)hotPosition=start;else recentPosition=start;
                 commentTotal=d.get("total").getAsLong();
             }
             dirty++;return;

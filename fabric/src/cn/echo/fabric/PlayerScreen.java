@@ -10,10 +10,12 @@ import java.util.*;
 final class PlayerScreen extends Screen {
     final PlayerModel m;
     final Art art,body;
-    private Surface page=new Surface("page_a"),previous=new Surface("page_b");
+    private final Surface page=new Surface("page_a"),previous=new Surface("page_b");
     private final Surface star=new Surface("sparkle"),notice=new Surface("notice");
     private final Surface clock=new Surface("clock"),words=new Surface("words");
-    private PageMotion transform=PageMotion.STILL;
+    private double blend=1,closeFrom=1;
+    private int snapshotId;
+    private final Map<String,Rectangle> previousThumbs=new HashMap<>();
     private String pageId="";
     private long pageStart,meterTime,positionStart;
     private final double[] levels=new double[6];
@@ -75,23 +77,19 @@ final class PlayerScreen extends Screen {
         }
         long now=PlayerModel.now();
         int motion=m.prefs.motion;
-        double t=motion==0?1:closing!=0?1-Settings.unit((now-closing)/170d):opened==0?0:Settings.unit((now-opened)/230d);
-        double ease=1-Math.pow(1-t,3);
-        double zoomIn=motion==1?1+.07*(2.35*Math.pow(t-1,3)+1.35*Math.pow(t-1,2)):1;
-        double slide=(motion==2?.16:.055)*(1-ease);
+        double t=motion==0?1:closing!=0?closeFrom*(1-Settings.unit((now-closing)/170d)):opened==0?0:Settings.unit((now-opened)/230d);
+        double ease=t*t*(3-2*t);
         ctx.fill(0,0,width,height,((int)(124*ease)<<24)|0x080b15);
         double margin=width>=440&&height>=330?24d:12d;
         double fit=Math.min(Math.min((width-margin)/Art.W,(height-margin)/Art.H),Math.max(1.3/zoom(),.62));
         baseW=(int)Math.round(Art.W*fit);baseH=(int)Math.round(Art.H*fit);
-        w=Math.max(1,(int)Math.round(baseW*zoomIn));h=Math.max(1,(int)Math.round(baseH*zoomIn));
-        x=(width-w)/2;y=(height-h)/2+(int)Math.round(slide*height);
-        String next=m.screen.equals("comments")&&m.expandedComment!=null?"detail":m.screen;
+        w=baseW;h=baseH;x=(width-w)/2;y=(height-h)/2;
+        String next=m.pageId();
         boolean changed=!next.equals(pageId);
+        boolean fading=changed&&!pageId.isEmpty()&&motion!=0;
         if(changed){
-            if(!pageId.isEmpty()){
-                Surface spare=previous;previous=page;page=spare;
-            }
-            pageId=next;pageStart=now;
+            if(fading)freezeVisiblePage();
+            pageId=next;
         }
         int ax=rx(mx),ay=ry(my);
         boolean content=insideBody(ax,ay);
@@ -101,16 +99,15 @@ final class PlayerScreen extends Screen {
         surface.prepare(baseW,baseH,frameKey,0,art::frame);
         art.selectNav();
         page.prepare(bw(Art.PAGE_W),bh(Art.PAGE_H),m.dirty,0,im->body.page(im,ax));
-        if(changed)pageStart=PlayerModel.now();
-        if(opened==0)opened=pageStart;
-        long elapsed=Math.max(0,now-pageStart);
-        double visibility=motion==0?1:closing!=0?t:Math.max(.01,ease);
+        if(changed)pageStart=fading?PlayerModel.now():0;
+        if(opened==0)opened=PlayerModel.now();
+        blend=pageStart==0?1:PageMotion.progress(now-pageStart,motion);
+        if(blend>=1)pageStart=0;
+        double visibility=motion==0?1:ease;
         surface.paint(ctx,x,y,w,h,visibility);
         clock.prepare(bw(116),bh(24),31*m.prefs.theme+art.clockText().hashCode(),0,art::clock);
-        layer(ctx,clock,705,575,116,24,PageMotion.STILL,visibility);
-        transform=PageMotion.enter(pageId,elapsed,motion);
-        if(motion!=0&&elapsed<138)layer(ctx,previous,Art.LEFT,Art.TOP,Art.PAGE_W,Art.PAGE_H,PageMotion.leave(elapsed),visibility);
-        layer(ctx,page,Art.LEFT,Art.TOP,Art.PAGE_W,Art.PAGE_H,transform,visibility);
+        layer(ctx,clock,705,575,116,24,visibility);
+        layer(ctx,page,Art.LEFT,Art.TOP,Art.PAGE_W,Art.PAGE_H,visibility);
         boolean home=pageId.equals("home");
         if(home||pageId.equals("lyrics")){
             int ww=home?581:718,hh=home?53:341;
@@ -118,23 +115,26 @@ final class PlayerScreen extends Screen {
             boolean scrolling=body.shift(idx)>.001&&!m.audio.paused;
             int wordStamp=31*m.dirty+idx;
             words.prepare(bw(ww),bh(hh),wordStamp,scrolling?20:250,body::words);
-            layer(ctx,words,home?272:243,home?307:144,ww,hh,transform,visibility);
+            layer(ctx,words,home?272:243,home?307:144,ww,hh,visibility);
         }
-        segments(ctx,art,PageMotion.STILL,visibility,now);
-        segments(ctx,body,transform,visibility,now);
-        Rectangle area=content?body.hoverAt(transform.inverseX(ax),transform.inverseY(ay)):art.hoverAt(ax,ay);
-        paintHover(ctx,t>=1&&closing==0?area:null,now);
+        previousThumbs.clear();
+        segments(ctx,art,visibility,now);
+        segments(ctx,body,visibility,now);
+        Rectangle area=content?body.hoverAt(ax,ay):art.hoverAt(ax,ay);
+        paintHover(ctx,t>=1&&closing==0&&(!content||blend>.5)?area:null,now);
         if(home){
             meter(ctx,now,visibility);
             if(motion!=0)stars(ctx,now,visibility);
         }
+        // The cached outgoing image covers the live content. Only its opacity changes.
+        if(blend<1)layer(ctx,previous,Art.LEFT,Art.TOP,Art.PAGE_W,Art.PAGE_H,visibility*(1-blend));
         if(now<m.noticeUntil){
             long left=m.noticeUntil-now;
             double fade=motion==0?1:Settings.unit(Math.min(left/190d,(3400-left)/170d));
             notice.prepare(bw(421),bh(32),31*m.prefs.theme+m.note.hashCode(),0,body::notice);
             int top=pageId.equals("playlist")?474:22;
             int anchor=home?370:508;
-            layer(ctx,notice,anchor,top+(int)(9*(1-fade)),421,32,PageMotion.STILL,fade*visibility);
+            layer(ctx,notice,anchor,top+(int)(9*(1-fade)),421,32,fade*visibility);
         }
         if(m.track!=null){
             int end=Art.PROGRESS_X+(int)(Art.PROGRESS_W*m.position()/Math.max(1,m.track.ms()));
@@ -149,9 +149,25 @@ final class PlayerScreen extends Screen {
     private int bw(int v){return Math.max(1,(int)Math.round(v*baseW/(double)Art.W));}
     private int bh(int v){return Math.max(1,(int)Math.round(v*baseH/(double)Art.H));}
     private static boolean insideBody(int x,int y){return x>=Art.LEFT&&y<Art.TOP+Art.PAGE_H&&!(x>=945&&y<=56);}
-    private void layer(DrawContext ctx,Surface image,int left,int top,int width,int height,PageMotion pose,double opacity){
-        int x0=sx(pose.x(left)),y0=sy(pose.y(top));
-        image.paint(ctx,x0,y0,sx(pose.x(left+width))-x0,sy(pose.y(top+height))-y0,opacity*pose.alpha);
+    private void layer(DrawContext ctx,Surface image,int left,int top,int width,int height,double opacity){
+        image.paint(ctx,sx(left),sy(top),sx(left+width)-sx(left),sy(top+height)-sy(top),opacity);
+    }
+    private void freezeVisiblePage(){
+        if(page.pixels()==null||surface.pixels()==null)return;
+        previous.prepare(bw(Art.PAGE_W),bh(Art.PAGE_H),++snapshotId,0,out->PageMotion.capture(out,blend,g->{
+            int pw=out.getWidth(),ph=out.getHeight();
+            java.awt.image.BufferedImage frame=surface.pixels();
+            int left=frame.getWidth()*Art.LEFT/Art.W,top=frame.getHeight()*Art.TOP/Art.H;
+            g.drawImage(frame,0,0,pw,ph,left,top,left+frame.getWidth()*Art.PAGE_W/Art.W,top+frame.getHeight()*Art.PAGE_H/Art.H,null);
+            g.drawImage(page.pixels(),0,0,pw,ph,null);
+            g.scale(pw/(double)Art.PAGE_W,ph/(double)Art.PAGE_H);
+            g.translate(-Art.LEFT,-Art.TOP);
+            if(pageId.equals("home"))g.drawImage(words.pixels(),272,307,581,53,null);
+            else if(pageId.equals("lyrics"))g.drawImage(words.pixels(),243,144,718,341,null);
+            previousThumbs.forEach((key,rect)->g.drawImage(thumbTextures.get(key).pixels(),rect.x,rect.y,rect.width,rect.height,null));
+            // Leave the live close button in the stationary frame.
+            g.setComposite(java.awt.AlphaComposite.Clear);g.fillRect(940,12,50,47);
+        }));
     }
     private void stars(DrawContext ctx,long now,double opacity){
         star.prepare(bw(16),bh(16),m.prefs.theme,0,body::sparkle);
@@ -161,7 +177,7 @@ final class PlayerScreen extends Screen {
             int px=514+i*34+(int)Math.round(15*Math.sin(phase*4+i));
             int py=82+(i*17)%24+(int)Math.round((1-phase)*28);
             int size=5+(int)(light*(i%3+1)*2);
-            layer(ctx,star,px,py,size,size,transform,opacity*light*.85);
+            layer(ctx,star,px,py,size,size,opacity*light*.85);
         }
     }
     private void meter(DrawContext ctx,long now,double opacity){
@@ -173,18 +189,19 @@ final class PlayerScreen extends Screen {
             else levels[i]+=(target-levels[i])*(1-Math.exp(-dt/(target>levels[i]?38:117)));
             int height=2+(int)Math.round(6*levels[i])+(i==2?2:i%2);
             int left=255+i*4;
-            int rgb=m.prefs.hue(i/2)|((int)(255*opacity*transform.alpha)<<24);
-            ctx.fill(sx(transform.x(left)),sy(transform.y(102-height)),sx(transform.x(left+2)),sy(transform.y(102+height)),rgb);
+            int rgb=m.prefs.hue(i/2)|((int)(255*opacity)<<24);
+            ctx.fill(sx(left),sy(102-height),sx(left+2),sy(102+height),rgb);
         }
     }
-    private void segments(DrawContext ctx,Art content,PageMotion pose,double opacity,long now){
+    private void segments(DrawContext ctx,Art content,double opacity,long now){
         for(Art.Segment segment:content.segments){
             Slide animation=sliders.computeIfAbsent(segment.key,k->new Slide(segment.x,now));
             int thumb=animation.move(segment.x,now,m.prefs.motion!=0);
             Slide vertical=sliders.computeIfAbsent(segment.key+"/y",k->new Slide(segment.y,now));
             int row=vertical.move(segment.y,now,m.prefs.motion!=0);
             Surface mask=thumbTextures.computeIfAbsent(segment.key,k->new Surface("thumb_"+k.toLowerCase(Locale.ROOT)));
-            roundedThumb(ctx,mask,thumb,row,segment.w,segment.h,segment.color,pose,opacity);
+            roundedThumb(ctx,mask,thumb,row,segment.w,segment.h,segment.color,opacity);
+            if(content==body)previousThumbs.put(segment.key,new Rectangle(thumb,row,segment.w,segment.h));
             if(segment.key.equals("nav")){
                 int tint=m.prefs.blocks()?m.prefs.hue(0):m.prefs.dark()?m.prefs.colors()[9]:m.prefs.colors()[2];
                 ctx.fill(sx(thumb+2),sy(row+9),sx(thumb+5),sy(row+27),tint|((int)(230*opacity)<<24));
@@ -222,15 +239,14 @@ final class PlayerScreen extends Screen {
             }
             int tint=m.prefs.dark()?m.prefs.colors()[9]:m.prefs.colors()[2];
             int color=tint|(m.prefs.dark()?0x30000000:0x22000000);
-            PageMotion pose=insideBody(area.x,area.y)?transform:PageMotion.STILL;
-            roundedThumb(ctx,overlay.texture,area.x,area.y,area.width,area.height,color,pose,overlay.alpha);
+            roundedThumb(ctx,overlay.texture,area.x,area.y,area.width,area.height,color,overlay.alpha);
         }
     }
-    private void roundedThumb(DrawContext ctx,Surface shape,int left,int top,int width,int height,int color,PageMotion pose,double opacity){
+    private void roundedThumb(DrawContext ctx,Surface shape,int left,int top,int width,int height,int color,double opacity){
         boolean block=m.prefs.blocks();
         int stamp=31*(31*color+width)+height+(block?1:0);
         shape.prepare(bw(width),bh(height),stamp,0,image->Highlight.paint(image,width,height,color,block));
-        layer(ctx,shape,left,top,width,height,pose,opacity);
+        layer(ctx,shape,left,top,width,height,opacity);
     }
     @Override public void tick(){
         super.tick();
@@ -239,7 +255,10 @@ final class PlayerScreen extends Screen {
     @Override public void close(){
         if(positioning){finish(false);return;}
         if(m.prefs.motion==0)super.close();
-        else if(closing==0)closing=PlayerModel.now();
+        else if(closing==0){
+            closing=PlayerModel.now();
+            closeFrom=opened==0?0:Settings.unit((closing-opened)/230d);
+        }
     }
     private int rx(double a){return (int)((a-x)*Art.W/Math.max(1,w));}
     private int ry(double b){return (int)((b-y)*Art.H/Math.max(1,h));}
@@ -258,10 +277,7 @@ final class PlayerScreen extends Screen {
         if(px>=Art.VOLUME_X-6&&px<=Art.VOLUME_X+Art.VOLUME_W+6&&Math.abs(py-Art.VOLUME_Y)<12){drag=3;art.volume(px);return true;}
         if(px>=945&&px<=983&&py>=20&&py<=54){close();return true;}
         boolean content=insideBody(px,py);
-        if(content){
-            if(!pageId.equals(m.screen)&&!(pageId.equals("detail")&&m.screen.equals("comments")))return true;
-            px=transform.inverseX(px);py=transform.inverseY(py);
-        }
+        if(content&&(!pageId.equals(m.pageId())||blend<.4))return true;
         if(m.screen.equals("settings")&&px>=334&&px<=904&&py>=258&&py<=324){
             drag=py<292?1:2;art.sliderValue(drag,px);return true;
         }
@@ -274,7 +290,7 @@ final class PlayerScreen extends Screen {
     @Override public boolean mouseDragged(double a,double b,int button,double dx,double dy){
         if(drag==4)moveTo((int)a-grabX,(int)b-grabY);
         else if(drag==3)art.volume(rx(a));
-        else if(drag!=0)art.sliderValue(drag,transform.inverseX(rx(a)));
+        else if(drag!=0)art.sliderValue(drag,rx(a));
         return drag!=0;
     }
     @Override public boolean mouseReleased(double a,double b,int button){
@@ -282,8 +298,11 @@ final class PlayerScreen extends Screen {
         drag=0;return true;
     }
     @Override public boolean mouseScrolled(double a,double b,double dx,double dy){
+        if(m.screen.equals("comments")){
+            m.scrollComments(-(int)Math.signum(dy));return true;
+        }
         if(m.screen.equals("search")||m.screen.equals("queue")||m.screen.equals("playlist")||
-           m.screen.equals("library")||m.screen.equals("history")||m.screen.equals("comments")){m.scroll-=(int)Math.signum(dy);m.dirty++;}
+           m.screen.equals("library")||m.screen.equals("history")){m.scroll-=(int)Math.signum(dy);m.dirty++;}
         return true;
     }
     private void input(String value){
@@ -307,6 +326,13 @@ final class PlayerScreen extends Screen {
         }
         if(key==GLFW.GLFW_KEY_F8){close();return true;}
         if(key==GLFW.GLFW_KEY_ESCAPE){if(m.screen.equals("home"))close();else m.back();return true;}
+        if(m.screen.equals("comments")){
+            if(m.expandedComment!=null&&(key==GLFW.GLFW_KEY_LEFT||key==GLFW.GLFW_KEY_RIGHT)){
+                m.adjacentComment(key==GLFW.GLFW_KEY_LEFT?-1:1);return true;
+            }
+            if(key==GLFW.GLFW_KEY_UP||key==GLFW.GLFW_KEY_DOWN){m.scrollComments(key==GLFW.GLFW_KEY_UP?-1:1);return true;}
+            if(key==GLFW.GLFW_KEY_PAGE_UP||key==GLFW.GLFW_KEY_PAGE_DOWN){m.turnComments(key==GLFW.GLFW_KEY_PAGE_UP?-1:1);return true;}
+        }
         if(m.screen.equals("search")){
             if(key==GLFW.GLFW_KEY_ENTER||key==GLFW.GLFW_KEY_KP_ENTER)m.search();
             else if(key==GLFW.GLFW_KEY_BACKSPACE&&!m.query.isEmpty())m.editQuery(m.query.substring(0,m.query.offsetByCodePoints(m.query.length(),-1)));

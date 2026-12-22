@@ -25,13 +25,23 @@ public class ClientTest {
         m.prefs.lyricMix=1;
         check(m.paired(m.displayedLines().get(0)).isEmpty(),"translation only");
         m.prefs.lyricMix=2;
-        var motionSignatures=new HashSet<String>();
-        for(String page:new String[]{"home","search","library","playlist","queue","lyrics","history","playback","settings","comments","detail","login"}){
-            var pose=PageMotion.enter(page,42,1);
-            check(motionSignatures.add(pose.dx+"/"+pose.dy+"/"+pose.scale),"unique motion "+page);
-            check(PageMotion.enter(page,420,1)==PageMotion.STILL&&PageMotion.enter(page,0,0)==PageMotion.STILL,"settle and disable "+page);
-            check(Math.abs(pose.inverseX(pose.x(884))-884)<=1&&Math.abs(pose.inverseY(pose.y(315))-315)<=1,"animated hit region "+page);
+        for(int mode:new int[]{1,2}){
+            double prior=0;
+            for(long t=0;t<=420;t++){
+                double blend=PageMotion.progress(t,mode);
+                check(blend>=prior&&blend<=1,"transition never reverses or overshoots");
+                prior=blend;
+            }
+            check(prior==1&&PageMotion.progress(0,mode)==0,"transition endpoints");
         }
+        check(PageMotion.progress(0,0)==1,"disabled motion");
+        var snapshot=new BufferedImage(8,8,BufferedImage.TYPE_INT_ARGB);
+        PageMotion.capture(snapshot,1,g->{g.setColor(java.awt.Color.BLUE);g.fillRect(0,0,8,8);});
+        PageMotion.capture(snapshot,.25,g->{g.setColor(java.awt.Color.RED);g.fillRect(0,0,8,8);});
+        int mixed=snapshot.getRGB(2,2);
+        check(Math.abs((mixed&255)-191)<=1&&Math.abs(((mixed>>16)&255)-64)<=1,"rapid click uses visible mix");
+        PageMotion.capture(snapshot,0,g->{throw new AssertionError("zero blend must retain old frame");});
+        check(snapshot.getRGB(2,2)==mixed,"no flash on instant repeat");
         var art=new Art(m);
         var im=new BufferedImage(1440,891,BufferedImage.TYPE_INT_ARGB);
         for(int zoom:new int[]{1,2,3}){
@@ -50,6 +60,28 @@ public class ClientTest {
         art.menu(im,0,0);
         var first=art.hoverAt(340,232);var second=art.hoverAt(340,279);
         check(first!=null&&second!=null&&!first.equals(second),"hover covers song rows without clicking the button");
+        m.discovery=true;m.page("comments");
+        int seq=m.comments.request;
+        var batch=new JsonObject();batch.addProperty("op","comments");batch.addProperty("seq",seq);
+        batch.addProperty("total",32145);batch.addProperty("more",false);batch.addProperty("offset",0);
+        var rows=new JsonArray();
+        for(int i=0;i<10;i++){
+            var row=new JsonObject();row.addProperty("author","听众 "+i);
+            row.addProperty("text",i==3?"很长的评论".repeat(168):"今夜站在海边听同一首歌。");
+            row.addProperty("likes",100000-i);row.addProperty("time",1720022557000L);rows.add(row);
+        }
+        batch.add("comments",rows);m.response(batch);
+        m.scrollComments(3);art.menu(im,0,0);
+        check(art.click(467,178)&&m.expandedComment==m.comments.rows.get(3),"open comment at scrolled position");
+        art.menu(im,0,0);m.scrollComments(999);art.menu(im,0,0);
+        check(m.detailScroll>0&&m.detailScroll==m.detailMax&&m.scroll==3,"long comment independent scrolling");
+        ImageIO.write(im,"png",new File("build/fabric/long-comment.png"));
+        m.adjacentComment(1);art.menu(im,0,0);
+        check(m.expandedComment==m.comments.rows.get(4)&&m.detailScroll==0&&m.detailMax==0,"switch to short comment");
+        check(art.click(920,490)&&m.expandedComment==m.comments.rows.get(5),"adjacent comment button");
+        m.back();check(m.expandedComment==null&&m.scroll==3,"return preserves list");
+        m.commentSort(false);check(!m.hotComments&&m.scroll==0,"sort resets position");
+        m.commentSort(true);check(m.comments.rows.size()==10&&m.scroll==3,"switching back restores loaded comments");
         m.page("home");art.menu(im,0,0);
         var hud=new BufferedImage(930,189,BufferedImage.TYPE_INT_ARGB);
         art.hud(hud);ImageIO.write(hud,"png",new File("build/fabric/lyrics.png"));

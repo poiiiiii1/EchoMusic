@@ -30,7 +30,7 @@ public class Probe implements ClientModInitializer {
         ClientTickEvents.END_CLIENT_TICK.register(this::tick);
         HudRenderCallback.EVENT.register((ctx,delta)->{
             long now=System.nanoTime();
-            if(frameTime!=0&&step==19&&transitionIndex>0&&ticks<8)deltas.add((now-frameTime)/1000000);
+            if(frameTime!=0&&step==26&&transitionIndex>0&&ticks<8)deltas.add((now-frameTime)/1000000);
             frameTime=now;
         });
     }
@@ -99,21 +99,41 @@ public class Probe implements ClientModInitializer {
             check("Comments="+model.comments.rows.size()+" error="+model.comments.error+" cover="+(model.cover!=null));
             next();
         }else if(step==15&&ticks>11){
-            screenshot(mc,"comments34");click(89,443);next();
-        }else if(step==16&&ticks>14){
+            screenshot(mc,"comments341-blocks");
+            click(925,490);next();
+        }else if(step==16&&ticks>9){
+            check("Comments scrolled="+model.scroll);
+            click(407,178);next();
+        }else if(step==17&&ticks>10){
+            check("Comment expanded="+(model.expandedComment!=null));screenshot(mc,"comment-detail341");
+            click(863,37);next();
+        }else if(step==18&&ticks>10){
+            check("Comments return="+(model.expandedComment==null)+" restored="+model.scroll);
+            click(868,38);next();
+        }else if(step==19&&!model.loadingComments()&&ticks>16){
+            check("Newest="+!model.hotComments+" rows="+model.comments.rows.size()+" error="+model.comments.error);
+            click(760,38);next();
+        }else if(step==20&&ticks>12){
+            check("Popular restored="+(model.hotComments&&model.scroll==4));
+            model.prefs.theme=0;model.dirty++;model.scrollComments(-4);next();
+        }else if(step==21&&ticks>15){
+            screenshot(mc,"comments341");click(89,443);next();
+        }else if(step==22&&ticks>=3){
+            screenshot(mc,"transition341");next();
+        }else if(step==23&&ticks>14){
             click(274,132);next();
-        }else if(step==17&&ticks>14){
+        }else if(step==24&&ticks>14){
             click(86,135);next();
-        }else if(step==18&&ticks>18){
+        }else if(step==25&&ticks>18){
             screenshot(mc,"lilac34");next();
-        }else if(step==19&&ticks>9){
+        }else if(step==26&&ticks>9){
             // Separate frame timing from blocking PNG readback and disk writes.
             if(transitionIndex<TOUR.length){
                 model.page(TOUR[transitionIndex++]);ticks=0;
             }else{
                 click(964,36);next();
             }
-        }else if(step==20&&ticks>17){
+        }else if(step==27&&ticks>17){
             if(!deltas.isEmpty()){
                 java.util.Collections.sort(deltas);
                 int n=deltas.size();

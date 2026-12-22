@@ -13,7 +13,7 @@ final class Settings {
     double x=.5,y=1;
     static final String[] THEMES={"雾紫","薄荷","蜜桃","夜海","曜金","Windows 浅色","Windows 深色","Minecraft"};
     static final String[] STYLES={"滚动","单行","逐字","唱片"};
-    static final String[] MOTION={"关闭","轻弹","上滑"};
+    static final String[] MOTION={"关闭","柔和","舒缓"};
     static final String[] MIX={"原文","译文","原文在上","译文在上"};
     static final int[] BITRATES={128000,192000,320000};
     static final String[] QUALITY_IDS={"standard","higher","exhigh","lossless","hires","jyeffect","sky","vivid","dolby","jymaster"};
