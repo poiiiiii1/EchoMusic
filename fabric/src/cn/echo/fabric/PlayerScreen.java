@@ -4,13 +4,17 @@ import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.text.Text;
 import org.lwjgl.glfw.GLFW;
+import java.awt.Rectangle;
+import java.util.*;
 
 final class PlayerScreen extends Screen {
     final PlayerModel m;
     final Art art;
     final Surface surface,preview=new Surface("position"),help=new Surface("help");
-    private final java.util.Map<String,Slide> sliders=new java.util.HashMap<>();
-    private final java.util.Map<java.awt.Rectangle,Double> hover=new java.util.LinkedHashMap<>();
+    private final Map<String,Slide> sliders=new HashMap<>();
+    private final Map<String,Surface> thumbTextures=new HashMap<>();
+    private final Map<Rectangle,Hover> hover=new LinkedHashMap<>();
+    private final Deque<Surface> hoverTextures=new ArrayDeque<>();
     private String previousPage="";
     private long hoverFrame;
     private static final class Slide {
@@ -27,12 +31,18 @@ final class PlayerScreen extends Screen {
             return (int)Math.round(position(time));
         }
     }
+    private static final class Hover {
+        final Surface texture;
+        double alpha;
+        Hover(Surface texture){this.texture=texture;}
+    }
     int x,y,w,h,drag,grabX,grabY,helpY,helpH,frameStamp;
     double originalX,originalY;
     long opened,closing;
     boolean positioning;
     PlayerScreen(PlayerModel model,Art artwork,Surface menu){
         super(Text.literal("回声"));m=model;art=artwork;surface=menu;
+        for(int i=0;i<6;i++)hoverTextures.addLast(new Surface("hover_"+i));
     }
     @Override public boolean shouldPause(){return false;}
     private double zoom(){return client.getWindow().getScaleFactor();}
@@ -79,9 +89,8 @@ final class PlayerScreen extends Screen {
             int thumb=animation.move(segment.x,now,motion!=0);
             Slide vertical=sliders.computeIfAbsent(segment.key+"/y",k->new Slide(segment.y,now));
             int row=vertical.move(segment.y,now,motion!=0);
-            int left=sx(thumb),right=sx(thumb+segment.w);
-            int top=sy(row),bottom=sy(row+segment.h);
-            roundedThumb(ctx,left,top,right,bottom,segment.color);
+            Surface mask=thumbTextures.computeIfAbsent(segment.key,k->new Surface("thumb_"+k.toLowerCase(Locale.ROOT)));
+            roundedThumb(ctx,mask,thumb,row,segment.w,segment.h,segment.color);
         }
         paintHover(ctx,settled?art.hoverAt(ax,ay):null,now);
         if(m.track!=null){
@@ -90,36 +99,47 @@ final class PlayerScreen extends Screen {
         }
         if(opened==0)opened=PlayerModel.now();
     }
-    private void paintHover(DrawContext ctx,java.awt.Rectangle target,long now){
+    private void paintHover(DrawContext ctx,Rectangle target,long now){
         if(!m.screen.equals(previousPage)){
-            previousPage=m.screen;hover.clear();
+            previousPage=m.screen;
+            for(Hover old:hover.values())hoverTextures.addLast(old.texture);
+            hover.clear();
         }
         long elapsed=hoverFrame==0?16:Math.min(44,Math.max(0,now-hoverFrame));
         hoverFrame=now;
-        if(target!=null)hover.putIfAbsent(target,0d);
+        if(target!=null&&!hover.containsKey(target)){
+            if(hoverTextures.isEmpty()){
+                Iterator<Map.Entry<Rectangle,Hover>> oldest=hover.entrySet().iterator();
+                hoverTextures.addLast(oldest.next().getValue().texture);
+                oldest.remove();
+            }
+            hover.put(target,new Hover(hoverTextures.removeFirst()));
+        }
         double weight=m.prefs.motion==0?1:1-Math.exp(-elapsed/46d);
-        java.util.Iterator<java.util.Map.Entry<java.awt.Rectangle,Double>> iterator=hover.entrySet().iterator();
+        Iterator<Map.Entry<Rectangle,Hover>> iterator=hover.entrySet().iterator();
         while(iterator.hasNext()){
-            java.util.Map.Entry<java.awt.Rectangle,Double> entry=iterator.next();
-            java.awt.Rectangle area=entry.getKey();
+            Map.Entry<Rectangle,Hover> entry=iterator.next();
+            Rectangle area=entry.getKey();
+            Hover overlay=entry.getValue();
             double goal=area.equals(target)?1:0;
-            double alpha=entry.getValue()+(goal-entry.getValue())*weight;
-            if(goal==0&&alpha<.015){iterator.remove();continue;}
-            entry.setValue(alpha);
+            overlay.alpha+=(goal-overlay.alpha)*weight;
+            if(goal==0&&overlay.alpha<.015){
+                hoverTextures.addLast(overlay.texture);
+                iterator.remove();
+                continue;
+            }
             int tint=m.prefs.dark()?m.prefs.colors()[9]:m.prefs.colors()[2];
-            int color=tint|((int)Math.round(alpha*(m.prefs.dark()?41:28))<<24);
-            roundedThumb(ctx,sx(area.x),sy(area.y),sx(area.x+area.width),sy(area.y+area.height),color);
+            int color=tint|((int)Math.round(overlay.alpha*(m.prefs.dark()?41:28))<<24);
+            roundedThumb(ctx,overlay.texture,area.x,area.y,area.width,area.height,color);
         }
     }
-    private void roundedThumb(DrawContext ctx,int l,int t,int r,int b,int color){
-        int radius=Math.min((b-t)/2,Math.max(1,(int)Math.round(w*8d/Art.W)));
-        for(int row=0;row<radius;row++){
-            double d=radius-row-.55;
-            int inset=(int)Math.round(radius-Math.sqrt(radius*radius-d*d));
-            ctx.fill(l+inset,t+row,r-inset,t+row+1,color);
-            ctx.fill(l+inset,b-row-1,r-inset,b-row,color);
-        }
-        if(b-t>2*radius)ctx.fill(l,t+radius,r,b-radius,color);
+    private void roundedThumb(DrawContext ctx,Surface shape,int left,int top,int width,int height,int color){
+        if((color>>>24)==0)return;
+        int pixelWidth=Math.max(1,(int)Math.round(width*w/(double)Art.W));
+        int pixelHeight=Math.max(1,(int)Math.round(height*h/(double)Art.H));
+        int stamp=31*(31*color+width)+height;
+        shape.draw(ctx,sx(left),sy(top),pixelWidth,pixelHeight,stamp,0,
+            image->Highlight.paint(image,width,height,color));
     }
     @Override public void tick(){
         super.tick();
@@ -205,6 +225,10 @@ final class PlayerScreen extends Screen {
         if(positioning)finish(false);
         if(drag>=1&&drag<=3)m.saveSettings();
         if(m.screen.equals("login"))m.cancelQr();
-        preview.release();help.release();super.removed();
+        preview.release();help.release();
+        for(Surface texture:hoverTextures)texture.release();
+        for(Hover overlay:hover.values())overlay.texture.release();
+        for(Surface texture:thumbTextures.values())texture.release();
+        super.removed();
     }
 }

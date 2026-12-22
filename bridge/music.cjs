@@ -2,7 +2,9 @@
 const {performance} = require('node:perf_hooks');
 const clean = (v, n) => String(v ?? '').replace(/[\u0000-\u001f§\u202a-\u202e\u2066-\u2069]/g,' ').trim().slice(0,n);
 const fail = message => {throw new UserError(message)};
-class UserError extends Error {}
+class UserError extends Error {
+  constructor(message,code) {super(message);this.code=code;}
+}
 function cdn(value) {
   if (!value) return '';
   try {
@@ -48,6 +50,7 @@ async function call(api,method,opts,timeout=10500) {
     return res;
   } catch(e) {
     if(e instanceof UserError) throw e;
+    if([301,401].includes(Number(e?.body?.code??e?.status)))throw new UserError('网易云登录已过期，请重新扫码','AUTH_REQUIRED');
     if(e?.body?.code===-460) fail('网易云暂时限制了本次请求，请稍后再试');
     fail('网易云连接失败，请稍后再试');
   } finally {clearTimeout(timer)}

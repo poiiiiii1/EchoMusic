@@ -24,7 +24,7 @@ final class PlayerModel {
     final Library library=new Library();
     final List<Song> history=new ArrayList<>();
     String screen="home",query="",note="",nick="",tier="",me="",loginStatus="",error="";
-    boolean connected,admin,logged,muted,pending,solo,playback;
+    boolean connected,admin,logged,muted,pending,solo,playback,rememberLogin,savedLogin;
     int revision=-1,serial=-1,scroll,lyrics=2,dirty;
     long nextState,noticeUntil,nextCheck,transition,latestReply;
     int request,streamSeq,qrSeq,checkSeq,searchSeq,accountSeq,soloSeq,actualBitrate,coverVersion;
@@ -364,9 +364,12 @@ final class PlayerModel {
                 latestReply=seq;
                 int r=d.get("rev").getAsInt(),next=d.get("serial").getAsInt();
                 boolean switched=serial!=next,wasLogged=logged;
+                boolean wasRemembering=rememberLogin,wasSaved=savedLogin;
                 String previousTier=tier,previousNick=nick;
                 boolean wasAdmin=admin,hadPlayback=playback;
                 logged=d.get("logged").getAsBoolean();admin=d.get("admin").getAsBoolean();me=str(d,"me");
+                rememberLogin=d.has("rememberLogin")&&d.get("rememberLogin").getAsBoolean();
+                savedLogin=d.has("savedLogin")&&d.get("savedLogin").getAsBoolean();
                 playback=d.has("playback")&&d.get("playback").getAsInt()>=1;
                 qualityLevels=d.has("qualityLevels")&&d.get("qualityLevels").getAsInt()>=1;
                 discovery=d.has("discover")&&d.get("discover").getAsInt()>=1;
@@ -375,9 +378,11 @@ final class PlayerModel {
                 boolean albums=d.has("library")&&d.get("library").getAsInt()>=1;
                 if(albums!=library.available){library.available=albums;dirty++;}
                 if(wasLogged&&!logged){library.clear();history.clear();}
+                if(wasLogged&&!logged&&screen.equals("login")&&qrSeq==0)qr();
                 if(!wasLogged&&logged&&screen.equals("library"))browsePage(0);
                 if(!logged){tier="";nick="";}else memberData(d);
-                if(wasLogged!=logged||wasAdmin!=admin||hadPlayback!=playback||!previousTier.equals(tier)||!previousNick.equals(nick))dirty++;
+                if(wasLogged!=logged||wasAdmin!=admin||hadPlayback!=playback||wasRemembering!=rememberLogin||
+                   wasSaved!=savedLogin||!previousTier.equals(tier)||!previousNick.equals(nick))dirty++;
                 if(d.has("track")){
                     dirty++;
                     queue=Arrays.asList(gson.fromJson(d.get("queue"),Song[].class));
@@ -433,7 +438,8 @@ final class PlayerModel {
                 int status=d.get("code").getAsInt();
                 if(status==803){
                     qrSeq=checkSeq=0;nextCheck=0;code=null;nextState=0;
-                    page("home");notice("登录成功，正在查询会员权益");
+                    savedLogin=d.has("savedLogin")&&d.get("savedLogin").getAsBoolean();
+                    page("home");notice(savedLogin?"登录已保存，下次进服自动恢复":"登录成功，正在查询会员权益");
                 }else if(status==801||status==802){
                     if(status==802)loginStatus="已扫码，请在手机上确认";
                     nextCheck=now()+2400;
@@ -442,7 +448,7 @@ final class PlayerModel {
             break;
             case "member": {memberData(d);notice(tier.isEmpty()?"会员状态待确认":tier);nextState=0;}
             break;
-            case "logout": {library.clear();history.clear();page("home");nextState=0;notice("已退出网易云账号");}
+            case "logout": {savedLogin=false;library.clear();history.clear();page("home");nextState=0;notice("已退出网易云账号");}
             break;
             default: {if(d.has("message"))notice(str(d,"message"));nextState=0;}
         }

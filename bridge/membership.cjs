@@ -23,12 +23,12 @@ function describe(profile,data,now=Date.now()) {
   return {nick:clean(profile?.nickname,36)||'网易云用户',tier};
 }
 
-async function membership(api,s) {
+async function membership(api,s,verifiedAccount) {
   if(!s.cookie)return {};
   const epoch=s.epoch;
   const options={cookie:s.cookie,timestamp:Date.now()};
   const [user,initial]=await Promise.allSettled([
-    call(api,'user_account',options,4900),
+    verifiedAccount?Promise.resolve({body:verifiedAccount}):call(api,'user_account',options,4900),
     call(api,'vip_info_v2',options,4900)
   ]);
   const current=()=>epoch===s.epoch&&Boolean(s.cookie);

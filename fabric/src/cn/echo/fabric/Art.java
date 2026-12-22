@@ -687,7 +687,13 @@ final class Art {
             center(m.loginStatus,249,359,708,18,ink);
             button(528,379,148,38,"刷新二维码",true,m::qr);
         }
-        center("当前服务器临时保管授权，退出账号或离服时清除。",247,479,712,14,muted);
+        String session=savedAccountHint();
+        center(session,247,479,712,14,muted);
+    }
+    private String savedAccountHint(){
+        if(m.savedLogin)return "已为当前角色保存登录。退出账号可清除记录。";
+        if(m.rememberLogin&&!m.logged)return "扫码后会为当前角色保存登录，下次进服自动恢复。";
+        return "此授权仅用于本次连接，离服时清除。";
     }
     void positionHelp(BufferedImage im){
         start(im,620,56);

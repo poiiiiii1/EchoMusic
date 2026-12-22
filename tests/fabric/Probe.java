@@ -49,7 +49,7 @@ public class Probe implements ClientModInitializer {
             mc.getNetworkHandler().sendChatCommand("music");next();
         }else if(step==2&&screen!=null&&ticks>25){
             model=screen.m;model.audio.volume=0;
-            check("Connected="+model.connected+" discovery="+model.discovery);next();
+            check("Connected="+model.connected+" discovery="+model.discovery+" rememberLogin="+model.rememberLogin);next();
         }else if(step==3&&ticks>165&&(model.library.recommended.loaded||!model.library.recommended.error.isEmpty()||ticks>255)){
             check("Recommendations="+model.library.recommended.rows.size()+" error="+model.library.recommended.error);
             if(!model.library.recommended.rows.isEmpty()){
@@ -57,6 +57,7 @@ public class Probe implements ClientModInitializer {
             }
             screenshot(mc,"home32");click(82,404);next();
         }else if(step==4&&ticks>15){
+            screenshot(mc,"playback33");
             click(852,270);click(784,145);
             PlayerModel.Song song=new PlayerModel.Song();song.id="1384026889";model.pick(song);
             check("Personal selected="+model.solo+" preferred="+model.prefs.quality);next();

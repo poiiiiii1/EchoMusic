@@ -8,6 +8,7 @@ const {Radio,UserError,call,cdn,readLyrics,clean,fail}=require('./music.cjs');
 const {membership}=require('./membership.cjs');
 const {playlists}=require('./playlists.cjs');
 const {artwork}=require('./artwork.cjs');
+const {accountStore,validCookie}=require('./accounts.cjs');
 const token=()=>randomBytes(32).toString('base64url');
 const message=e=>e instanceof UserError?e.message:'暂时无法完成操作，请稍后再试';
 const file=(name)=>fs.readFileSync(path.join(__dirname,'web',name));
@@ -20,21 +21,55 @@ function service(api,cfg,send) {
   const radio=new Radio(api,cfg,state=>send({event:'state',state}));
   const browse=playlists(api,radio);
   const images=artwork();
-  const tickets=new Map(), sessions=new Map(), native=new Map();
+  const accounts=accountStore(cfg.accountsDirectory,reason=>send({event:'warning',reason}));
+  const tickets=new Map(), sessions=new Map(), playerSessions=new Map(), native=new Set();
   const timer=setInterval(()=>{
     radio.tick();
     const now=Date.now();
     for(const [key,t] of tickets) if(t.expires<now) tickets.delete(key);
     for(const [key,s] of sessions) if(now-s.active>30*60000||now-s.created>12*3600000) sessions.delete(key);
   },250);
+  function forget(s) {
+    s.epoch++;s.cookie=null;s.qr=null;s.media=null;s.personal=null;s.member=null;s.saved=false;
+    browse.clear(s);
+  }
   function revoke(id) {
-    const s=native.get(id);
-    if(s){s.epoch++;s.qr=null;s.cookie=null;s.media=null;s.personal=null;native.delete(id)}
+    const s=playerSessions.get(id);
+    if(s){forget(s);playerSessions.delete(id)}
+    native.delete(id);
     for(const map of [sessions,tickets]) for(const [key,s] of map) if(s.id===id) map.delete(key);
+  }
+  async function confirmRemembered(s,p,cookie) {
+    let body,expired=false;
+    try{
+      ({body}=await call(api,'user_account',{cookie,timestamp:Date.now()},5000));
+      const data=body.data??body;
+      const anonymous=Number(body.code)===200&&data.profile===null&&data.account===null;
+      expired=[301,401].includes(Number(body.code))||anonymous;
+    }catch(e){expired=e?.code==='AUTH_REQUIRED';}
+    if(playerSessions.get(p.id)!==s||s.cookie!==cookie)return;
+    if(expired){
+      forget(s);
+      accounts.remove(p.id);
+      return;
+    }
+    if(body&&(body.profile||body.account||body.data?.profile||body.data?.account)){
+      await membership(api,s,body);
+    }
+  }
+  function connectedSession(p) {
+    if(playerSessions.has(p.id))return playerSessions.get(p.id);
+    const remember=Boolean(accounts&&p.remember);
+    const cookie=remember?accounts.read(p.id):null;
+    const s={id:p.id,epoch:0,cookie,remember,saved:Boolean(cookie)};
+    playerSessions.set(p.id,s);
+    if(cookie)confirmRemembered(s,p,cookie).catch(()=>{});
+    return s;
   }
   function state(s,rev) {
     const {rev:r,position,paused,serial}=radio.snapshot();
-    const status={logged:!!s.cookie,member:s.member||null,admin:radio.player(s.id).admin,me:s.id,position,paused,serial,rev:r,playback:1,library:1,qualityLevels:1,discover:1,artwork:1};
+    const status={logged:!!s.cookie,member:s.member||null,rememberLogin:s.remember,savedLogin:s.saved,
+      admin:radio.player(s.id).admin,me:s.id,position,paused,serial,rev:r,playback:1,library:1,qualityLevels:1,discover:1,artwork:1};
     return rev===r?status:{...radio.snapshot(),...status};
   }
   async function source(s,track,br,level,stillCurrent) {
@@ -95,8 +130,9 @@ function service(api,cfg,send) {
   }
   async function auth(s,p,op) {
     if(op==='logout') {
-      s.epoch++;s.cookie=null;s.qr=null;s.media=null;s.personal=null;s.member=null;browse.clear(s);
+      forget(s);
       p.limits.delete('stream');p.limits.delete('personal');
+      if(s.remember&&!accounts.remove(p.id))fail('本次连接已退出，保存的授权未能删除，请联系服主');
       return {logged:false};
     }
     if(op==='qr') {
@@ -119,13 +155,18 @@ function service(api,cfg,send) {
       if(q!==s.qr) return {code:800};
       if(body.code===803) {
         const granted=Array.isArray(cookie)?cookie.map(c=>c.split(';')[0]).join('; '):'';
-        if(!granted || !/(?:^|;\s*)MUSIC_U=/.test(granted)) fail('登录未完成，请刷新二维码');
-        s.cookie=granted;s.qr=null;s.epoch++;s.media=null;s.personal=null;s.member=null;browse.clear(s);
+        if(!validCookie(granted))fail('登录未完成，请刷新二维码');
+        forget(s);
+        s.cookie=granted;
+        if(s.remember){
+          s.saved=accounts.save(p.id,granted);
+          if(!s.saved)accounts.remove(p.id);
+        }
         p.limits.delete('stream');p.limits.delete('personal');
         membership(api,s).catch(()=>{});
       }
       if(body.code===800) s.qr=null;
-      return {code:body.code};
+      return {code:body.code,savedLogin:s.saved};
     }
     if(op==='cancel') {s.epoch++;s.qr=null;return {}}
     fail('未知操作');
@@ -187,14 +228,16 @@ function service(api,cfg,send) {
   }
   async function game(d) {
     switch(d.op) {
-      case 'join':revoke(d.user);radio.join(d.user,d.name,d.admin);radio.update();return {};
+      case 'join':
+        revoke(d.user);radio.join(d.user,d.name,d.admin);
+        radio.player(d.user).remember=d.remember===true;radio.update();return {};
       case 'quit':revoke(d.user);radio.leave(d.user);radio.update();return {};
       case 'status':return {message:'Fabric 已连接 '+native.size+' 人 · '+radio.queue.length+' 首待播'};
       case 'native': {
         const p=radio.player(d.user);
         p.admin=!!d.admin;
-        if(!native.has(p.id))native.set(p.id,{id:p.id,epoch:0});
-        const s=native.get(p.id);
+        native.add(p.id);
+        const s=connectedSession(p);
         if(d.payload.op==='solo')return personal(s,p,d.payload.id,d.payload.br,d.payload.level);
         if(d.payload.op==='suggest')return suggest(p,d.payload.q);
         if(d.payload.op==='comments')return comments(p,d.payload.id,d.payload.offset,d.payload.sort);
@@ -222,9 +265,10 @@ function service(api,cfg,send) {
       const t=tickets.get(d.ticket);
       if(!t||t.expires<Date.now()) fail('链接已过期。回到游戏输入 /music listen');
       const p=radio.player(t.id);
-      revoke(p.id);
+      tickets.delete(d.ticket);
+      for(const [key,session] of sessions)if(session.id===p.id)sessions.delete(key);
       const key=token(),now=Date.now();
-      sessions.set(key,{id:p.id,created:now,active:now,epoch:0});
+      sessions.set(key,{id:p.id,created:now,active:now});
       return {key,player:p.name};
     }
     const key=req.headers.authorization?.match(/^Bearer ([\w-]{43})$/)?.[1];
@@ -232,7 +276,7 @@ function service(api,cfg,send) {
     if(!s) fail('听歌连接已结束，请在游戏中输入 /music listen');
     const p=radio.player(s.id);
     s.active=Date.now();
-    return client(s,p,d);
+    return client(connectedSession(p),p,d);
   }
   const pages={'/':['text/html',file('index.html')],'/app.js':['text/javascript',file('app.js')],'/style.css':['text/css',file('style.css')],'/echo.svg':['image/svg+xml',file('echo.svg')]};
   const server=http.createServer(async(req,res)=>{
@@ -260,7 +304,11 @@ function service(api,cfg,send) {
   });
   server.requestTimeout=15000;
   server.maxConnections=256;
-  return {server,game,radio,close(){clearInterval(timer);sessions.clear();tickets.clear();server.close();server.closeAllConnections()}};
+  return {server,game,radio,close(){
+    clearInterval(timer);
+    for(const id of playerSessions.keys())revoke(id);
+    sessions.clear();tickets.clear();server.close();server.closeAllConnections();
+  }};
 }
 module.exports={service};
 if(require.main===module) {

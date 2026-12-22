@@ -4,6 +4,8 @@ const {Radio,lrc,cdn}=require('../bridge/music.cjs');
 const {service}=require('../bridge/server.cjs');
 const {describe,membership}=require('../bridge/membership.cjs');
 const {artwork}=require('../bridge/artwork.cjs');
+const {accountStore}=require('../bridge/accounts.cjs');
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 test('Member badge is derived from the user profile and active package, with an unknown state',()=>{
   assert.equal(describe({nickname:'测试',vipType:11},null).tier,'VIP');
   assert.equal(describe({}, {superVipPackage:{expireTime:200}},100).tier,'SVIP');
@@ -28,6 +30,65 @@ const api={
  lyric:async()=>({body:{lrc:{lyric:'[00:02.00]测试'}}}),
  song_url:async({id})=>({body:{data:[{id,code:200,url:'http://m1.music.126.net/test',freeTrialInfo:id==='3'?{}:null}]}})
 };
+function accountsDirectory(t) {
+ const parent=fs.realpathSync(os.tmpdir());
+ const directory=fs.mkdtempSync(path.join(parent,'echomusic-accounts-'));
+ t.after(()=>{if(path.dirname(directory)===parent)fs.rmSync(directory,{recursive:true,force:true});});
+ return directory;
+}
+test('Saved QR authorization survives a new service, respects the trusted UUID and is removed on logout',async t=>{
+ const directory=accountsDirectory(t);
+ const provider={...api,
+   login_qr_key:async()=>({body:{data:{unikey:'fake-test-key'}}}),
+   login_qr_create:async()=>({body:{data:{qrimg:'data:image/png;base64,AA=='}}}),
+   login_qr_check:async()=>({body:{code:803},cookie:['MUSIC_U=fake-test-credential; Path=/']}),
+   user_account:async()=>({body:{code:200,profile:{userId:321,nickname:'测试',vipType:0}}}),
+   vip_info_v2:async()=>({body:{data:{redplus:null}}})
+ };
+ const a='7dad38a1-c310-478a-a2ee-4cbe8f34dfac',b='47cdaf5d-45e4-4c33-b642-deabe5f481d7';
+ const configuration={...cfg,accountsDirectory:directory};
+ const authenticated=(app,user,remember=true)=>app.game({op:'join',user,name:'测试',remember});
+ const request=(app,user,op)=>app.game({op:'native',user,payload:{op}});
+ const first=service(provider,configuration,()=>{});t.after(()=>first.close());
+ await authenticated(first,a);
+ await request(first,a,'qr');
+ const accepted=await request(first,a,'check');
+ assert.equal(accepted.savedLogin,true);
+ const record=fs.readFileSync(path.join(directory,a+'.session'),'utf8');
+ assert.ok(!record.includes('fake-test-credential'));
+ first.close();
+ const second=service(provider,configuration,()=>{});t.after(()=>second.close());
+ await authenticated(second,b);
+ assert.equal((await request(second,b,'state')).logged,false);
+ await authenticated(second,a,false);
+ const unverified=await request(second,a,'state');
+ assert.equal(unverified.logged,false);assert.equal(unverified.rememberLogin,false);
+ await authenticated(second,a);
+ const restored=await request(second,a,'state');
+ assert.equal(restored.logged,true);assert.equal(restored.savedLogin,true);
+ assert.ok(!JSON.stringify(restored).includes('fake-test-credential'));
+ await request(second,a,'logout');
+ await second.game({op:'quit',user:a});
+ await authenticated(second,a);
+ assert.equal((await request(second,a,'state')).logged,false);
+ assert.equal(fs.existsSync(path.join(directory,a+'.session')),false);
+});
+test('An expired provider login is discarded after restoration and ciphertext is tied to its UUID',async t=>{
+ const directory=accountsDirectory(t);
+ const id='7dad38a1-c310-478a-a2ee-4cbe8f34dfac',other='47cdaf5d-45e4-4c33-b642-deabe5f481d7';
+ const store=accountStore(directory,()=>{}),record=path.join(directory,id+'.session');
+ assert.equal(store.save(id,'MUSIC_U=mock-expired'),true);
+ fs.copyFileSync(record,path.join(directory,other+'.session'));
+ assert.equal(store.read(other),null);
+ const app=service({...api,user_account:async()=>({body:{code:301}})},{...cfg,accountsDirectory:directory},()=>{});
+ t.after(()=>app.close());
+ await app.game({op:'join',user:id,name:'测试',remember:true});
+ const req=()=>app.game({op:'native',user:id,payload:{op:'state'}});
+ await req();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal((await req()).logged,false);
+ assert.equal(fs.existsSync(record),false);
+});
 test('Fabric listeners share a clock, with independent playback responses and no web dependency',async t=>{
  const app=service(api,cfg,()=>{});
  t.after(()=>app.close());

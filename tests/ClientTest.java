@@ -27,6 +27,16 @@ public class ClientTest {
         m.prefs.lyricMix=2;
         var art=new Art(m);
         var im=new BufferedImage(1440,891,BufferedImage.TYPE_INT_ARGB);
+        for(int zoom:new int[]{1,2,3}){
+            var mask=new BufferedImage(48*zoom,24*zoom,BufferedImage.TYPE_INT_ARGB);
+            Highlight.paint(mask,48,24,0x732275cc);
+            boolean partial=false;
+            for(int y=0;y<10*zoom;y++)for(int x=0;x<10*zoom;x++){
+                int opacity=mask.getRGB(x,y)>>>24;
+                if(opacity>0&&opacity<0x73)partial=true;
+            }
+            check(partial&&mask.getRGB(0,0)==0,"anti-aliased button at GUI scale "+zoom);
+        }
         art.menu(im,0,0);ImageIO.write(im,"png",new File("build/fabric/menu.png"));
         check(art.click(170,553)&&m.screen.equals("lyrics"),"selected song in playback bar opens lyrics");
         m.page("search");m.results=List.of(m.track,m.track);

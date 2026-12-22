@@ -40,6 +40,9 @@ final class Bridge implements AutoCloseable {
         options.addProperty("maxMinutes",limit(c.getInt("queue.max-song-minutes",15),1,120));
         String node=c.getString("node","node");
         File root=plugin.getDataFolder();
+        if(c.getBoolean("accounts.remember-login",true)){
+            options.addProperty("accountsDirectory",root.toPath().resolve("accounts-v1").toAbsolutePath().normalize().toString());
+        }
         io.execute(()->{
             try {
                 File dir=extract(root);
@@ -112,6 +115,7 @@ final class Bridge implements AutoCloseable {
                     }
                     break;
                 case "fault":plugin.getLogger().severe("听歌服务异常 "+data.get("reason").getAsString());break;
+                case "warning":plugin.getLogger().warning(data.get("reason").getAsString());break;
                 case "state":plugin.state(data.getAsJsonObject("state"));break;
             }
         } else if(data.has("req")) {
@@ -143,7 +147,18 @@ final class Bridge implements AutoCloseable {
     }
     void join(Player p){
         if(!p.hasPermission("echomusic.use"))return;
-        JsonObject d=base(p,"join");d.addProperty("name",p.getName());send(d,null);
+        JsonObject d=base(p,"join");
+        d.addProperty("name",p.getName());
+        d.addProperty("remember",trustedIdentity(p));
+        send(d,null);
+    }
+    private boolean trustedIdentity(Player player){
+        if(Bukkit.getOnlineMode()||plugin.getConfig().getBoolean("accounts.trusted-proxy",false))return true;
+        String bind=Bukkit.getIp();
+        boolean localBind="127.0.0.1".equals(bind)||"::1".equals(bind)||"0:0:0:0:0:0:0:1".equals(bind);
+        java.net.InetSocketAddress remote=player.getAddress();
+        return plugin.getConfig().getBoolean("accounts.allow-loopback-offline",false)&&localBind&&
+            remote!=null&&remote.getAddress()!=null&&remote.getAddress().isLoopbackAddress();
     }
     void quit(Player p){send(base(p,"quit"),null);}
     void nativeCall(Player p,JsonObject payload,Consumer<JsonObject> cb){
