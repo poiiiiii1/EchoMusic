@@ -360,7 +360,7 @@ final class Art {
             Library.Playlist list=page.rows.get(i);
             int x=240+i*245;
             glass(x,435,235,61,12,surface,m.prefs.dark()?133:206);
-            tile(m.playlistCover(list.cover),x+8,443,45,8,Settings.COLORS[(m.prefs.theme+i)%Settings.COLORS.length][2]);
+            tile(m.playlistCover(list),x+8,443,45,8,Settings.COLORS[(m.prefs.theme+i)%Settings.COLORS.length][2]);
             strong(list.name,x+63,460,156,13,ink);
             label(list.count>0?list.count+" 首歌曲":"打开歌单",x+63,479,156,12,muted);
             hit(x,435,235,61,()->m.openPlaylist(list));
@@ -457,7 +457,7 @@ final class Art {
         for(int i=start;i<Math.min(start+count,rows.size());i++){
             Library.Playlist list=rows.get(i);int y=top+(i-start)*49;
             row(y);
-            tile(m.playlistCover(list.cover),230,y+5,36,7,accent);
+            tile(m.playlistCover(list),230,y+5,36,7,accent);
             strong(list.name,276,y+20,532,16,ink);
             label(list.count+" 首"+(list.owner==null||list.owner.isEmpty()?"":"  ·  "+list.owner),277,y+38,518,12,muted);
             button(866,y+7,103,31,"打开",false,()->m.openPlaylist(list));

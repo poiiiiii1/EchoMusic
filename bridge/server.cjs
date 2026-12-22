@@ -7,6 +7,7 @@ const {createInterface}=require('node:readline');
 const {Radio,UserError,call,cdn,readLyrics,clean,fail}=require('./music.cjs');
 const {membership}=require('./membership.cjs');
 const {playlists}=require('./playlists.cjs');
+const {artwork}=require('./artwork.cjs');
 const token=()=>randomBytes(32).toString('base64url');
 const message=e=>e instanceof UserError?e.message:'暂时无法完成操作，请稍后再试';
 const file=(name)=>fs.readFileSync(path.join(__dirname,'web',name));
@@ -18,6 +19,7 @@ function service(api,cfg,send) {
   const origin=new URL(cfg.url).origin;
   const radio=new Radio(api,cfg,state=>send({event:'state',state}));
   const browse=playlists(api,radio);
+  const images=artwork();
   const tickets=new Map(), sessions=new Map(), native=new Map();
   const timer=setInterval(()=>{
     radio.tick();
@@ -32,7 +34,7 @@ function service(api,cfg,send) {
   }
   function state(s,rev) {
     const {rev:r,position,paused,serial}=radio.snapshot();
-    const status={logged:!!s.cookie,member:s.member||null,admin:radio.player(s.id).admin,me:s.id,position,paused,serial,rev:r,playback:1,library:1,qualityLevels:1,discover:1};
+    const status={logged:!!s.cookie,member:s.member||null,admin:radio.player(s.id).admin,me:s.id,position,paused,serial,rev:r,playback:1,library:1,qualityLevels:1,discover:1,artwork:1};
     return rev===r?status:{...radio.snapshot(),...status};
   }
   async function source(s,track,br,level,stillCurrent) {
@@ -163,6 +165,18 @@ function service(api,cfg,send) {
         likes:Math.max(0,Number(c.likedCount)||0),time:Number(c.time)||0
       })).filter(comment=>comment.text)};
   }
+  async function coverImage(s,p,id,kind) {
+    if(!/^[1-9]\d{0,14}$/.test(String(id)))fail('无效的封面请求');
+    if((s.coverRequests||0)>=4)fail('封面请求繁忙，请稍后重试');
+    s.coverRequests=(s.coverRequests||0)+1;
+    const epoch=s.epoch;
+    try{
+      const address=kind==='playlist'?browse.cover(s,id):radio.songs.get(id)?.cover||(await radio.artwork(id)).cover;
+      const image=await images.load(address,kind==='playlist'?160:480);
+      if(s.epoch!==epoch||radio.players.get(p.id)!==p)fail('连接已更新，请重试');
+      return {id,image};
+    }finally{s.coverRequests--}
+  }
   async function command(p,d) {
     switch(d.op) {
       case 'search':return {songs:await radio.search(p,d.q)};
@@ -184,6 +198,7 @@ function service(api,cfg,send) {
         if(d.payload.op==='solo')return personal(s,p,d.payload.id,d.payload.br,d.payload.level);
         if(d.payload.op==='suggest')return suggest(p,d.payload.q);
         if(d.payload.op==='comments')return comments(p,d.payload.id,d.payload.offset,d.payload.sort);
+        if(d.payload.op==='coverImage')return coverImage(s,p,d.payload.id,d.payload.kind);
         if(d.payload.op==='cover'){
           radio.limit(p,'cover',900);
           return radio.artwork(d.payload.id);

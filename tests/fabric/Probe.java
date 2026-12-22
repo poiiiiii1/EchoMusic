@@ -53,8 +53,7 @@ public class Probe implements ClientModInitializer {
         }else if(step==3&&ticks>165&&(model.library.recommended.loaded||!model.library.recommended.error.isEmpty()||ticks>255)){
             check("Recommendations="+model.library.recommended.rows.size()+" error="+model.library.recommended.error);
             if(!model.library.recommended.rows.isEmpty()){
-                String artwork=model.library.recommended.rows.get(0).cover;
-                check("Recommendation artwork="+(model.playlistCover(artwork)!=null));
+                check("Recommendation artwork="+(model.playlistCover(model.library.recommended.rows.get(0))!=null));
             }
             screenshot(mc,"home32");click(82,404);next();
         }else if(step==4&&ticks>15){

@@ -1,5 +1,5 @@
 name: EchoMusic
-version: 3.2.0
+version: 3.2.1
 main: cn.echo.music.EchoMusic
 api-version: '1.16'
 softdepend: [ItemsAdder]

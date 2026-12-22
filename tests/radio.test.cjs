@@ -3,6 +3,7 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const {Radio,lrc,cdn}=require('../bridge/music.cjs');
 const {service}=require('../bridge/server.cjs');
 const {describe,membership}=require('../bridge/membership.cjs');
+const {artwork}=require('../bridge/artwork.cjs');
 test('Member badge is derived from the user profile and active package, with an unknown state',()=>{
   assert.equal(describe({nickname:'测试',vipType:11},null).tier,'VIP');
   assert.equal(describe({}, {superVipPackage:{expireTime:200}},100).tier,'SVIP');
@@ -64,6 +65,22 @@ test('Recommended playlists can be opened and comments come from the current pub
  assert.equal((await req('playlistTracks',{id:'52'})).songs[0].id,'81');
  const reply=await req('comments',{id:'81',sort:'hot'});
  assert.equal(reply.comments[0].text,'测试评论');assert.equal(reply.comments[0].likes,3);
+});
+test('Artwork relay accepts the provider CDN, caches images and rejects an unrelated address',async()=>{
+ let calls=0;
+ const bytes=Buffer.from([255,216,255,217]);
+ const relay=artwork(async url=>{
+   calls++;
+   assert.equal(url.protocol,'https:');
+   assert.equal(url.hostname,'p3.music.126.net');
+   assert.equal(url.searchParams.get('param'),'160y160');
+   return new Response(bytes,{headers:{'content-type':'image/jpeg'}});
+ });
+ const path='https://p3.music.126.net/sample.jpg';
+ assert.deepEqual(Buffer.from(await relay.load(path,160),'base64'),bytes);
+ await relay.load(path,160);
+ assert.equal(calls,1);
+ await assert.rejects(relay.load('https://example.com/sample.jpg',160),/封面/);
 });
 test('Personal playback leaves the shared queue and clock alone and returns actual bitrate',async t=>{
  const calls=[];

@@ -54,6 +54,24 @@ public class ClientTest {
         fallback.qualityDue=PlayerModel.now()-1;fallback.tick();
         String lowered=packets.get(packets.size()-1).get("level").getAsString();
         check(lowered.equals(Audio.externalDecoder()?"lossless":"higher")&&fallback.prefs.quality==4,"fallback preserves quality preference");
+        var images=new ArrayList<JsonObject>();
+        var updates=new java.util.concurrent.ConcurrentLinkedQueue<Runnable>();
+        var gallery=new PlayerModel(images::add,updates::add);
+        gallery.connected=true;
+        state.addProperty("artwork",1);gallery.response(state);
+        var imageRequest=images.stream().filter(packet->packet.get("op").getAsString().equals("coverImage")).findFirst().orElseThrow();
+        var imageReply=new JsonObject();imageReply.addProperty("op","coverImage");imageReply.add("seq",imageRequest.get("seq"));
+        var tiny=new BufferedImage(8,8,BufferedImage.TYPE_INT_RGB);
+        try(var bytes=new ByteArrayOutputStream()){
+            ImageIO.write(tiny,"jpg",bytes);imageReply.addProperty("image",Base64.getEncoder().encodeToString(bytes.toByteArray()));
+        }
+        gallery.response(imageReply);
+        for(int i=0;i<50&&gallery.cover==null;i++){
+            Runnable update=updates.poll();
+            if(update!=null)update.run();
+            else Thread.sleep(20);
+        }
+        check(gallery.cover!=null&&gallery.cover.getWidth()==8,"decode relayed cover");
         var sound=new Audio();
         var frames=new AtomicInteger();var last=new AtomicInteger();
         sound.sync(1500,false);

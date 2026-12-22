@@ -53,6 +53,9 @@ final class PlayerModel {
     BufferedImage cover,code;
     private final Map<String,BufferedImage> playlistCovers=new LinkedHashMap<>(24,.75f,true);
     private final Set<String> loadingCovers=new HashSet<>();
+    private final Map<Integer,Library.Playlist> coverRequests=new HashMap<>();
+    private boolean artworkRelay;
+    private int trackImageRequest;
     Song track;
     List<Song> queue=Collections.emptyList(),results=Collections.emptyList();
     List<Lyric> lines=Collections.emptyList(),translated=Collections.emptyList();
@@ -267,9 +270,9 @@ final class PlayerModel {
     private void resetTrack(Song next,List<Lyric> lyrics){
         track=next;lines=lyrics;translated=Collections.emptyList();audio.stop();actualBitrate=0;actualLevel="";error="";cover=null;transition=now();
         remember(next);
-        coverSeq=0;coverUrl="";int version=++coverVersion;
-        if(track!=null&&track.cover!=null&&!track.cover.trim().isEmpty())loadCover(track.cover,version);
-        else requestCover();
+        coverSeq=trackImageRequest=0;coverUrl="";int version=++coverVersion;
+        if(track!=null&&artworkRelay)trackImageRequest=send("coverImage","id",track.id(),"kind","track");
+        else directTrackCover(version);
         comments.reset();expandedComment=null;commentTrack="";
         if(screen.equals("comments")&&track!=null)readComments(0);
     }
@@ -313,6 +316,7 @@ final class PlayerModel {
     }
     void response(JsonObject d){
         String op=str(d,"op");int seq=d.has("seq")?d.get("seq").getAsInt():0;
+        if(op.equals("coverImage")){coverResponse(seq,str(d,"image"));return;}
         if(op.equals("cover")){
             if(seq==coverSeq&&track!=null&&track.id().equals(str(d,"id")))loadCover(str(d,"cover"),coverVersion);
             return;
@@ -366,6 +370,7 @@ final class PlayerModel {
                 playback=d.has("playback")&&d.get("playback").getAsInt()>=1;
                 qualityLevels=d.has("qualityLevels")&&d.get("qualityLevels").getAsInt()>=1;
                 discovery=d.has("discover")&&d.get("discover").getAsInt()>=1;
+                artworkRelay=d.has("artwork")&&d.get("artwork").getAsInt()>=1;
                 if(discovery&&screen.equals("home")&&!library.recommended.loaded&&library.recommended.error.isEmpty())recommend();
                 boolean albums=d.has("library")&&d.get("library").getAsInt()>=1;
                 if(albums!=library.available){library.available=albums;dirty++;}
@@ -481,6 +486,39 @@ final class PlayerModel {
     private void requestCover(){
         if(discovery&&track!=null&&coverSeq==0)coverSeq=send("cover","id",track.id());
     }
+    private void directTrackCover(int version){
+        if(track==null)return;
+        if(track.cover!=null&&!track.cover.isEmpty())loadCover(track.cover,version);
+        else requestCover();
+    }
+    private void coverResponse(int seq,String encoded){
+        if(trackImageRequest==seq&&seq>0){
+            int version=coverVersion;trackImageRequest=0;
+            decodeCover(encoded,image->{
+                if(version!=coverVersion)return;
+                if(image==null)directTrackCover(version);
+                else{cover=image;dirty++;}
+            });
+            return;
+        }
+        Library.Playlist list=coverRequests.remove(seq);
+        if(list!=null)decodeCover(encoded,image->{
+            if(image==null)downloadPlaylistCover(list);
+            else cachePlaylistCover(list.id,image);
+        });
+    }
+    private void decodeCover(String encoded,Consumer<BufferedImage> complete){
+        if(encoded.isEmpty()){complete.accept(null);return;}
+        Compat.background(()->{
+            BufferedImage decoded=null;
+            try{
+                byte[] raw=Base64.getDecoder().decode(encoded);
+                if(raw.length<=180000)decoded=readImage(new ByteArrayInputStream(raw),2048);
+            }catch(IOException|RuntimeException ignored){}
+            BufferedImage image=decoded;
+            main.accept(()->complete.accept(image));
+        });
+    }
     private void loadCover(String url,int version){
         if(url.isEmpty()||url.equals(coverUrl))return;
         coverUrl=url;
@@ -493,19 +531,28 @@ final class PlayerModel {
             });
         });
     }
-    BufferedImage playlistCover(String url){
-        if(url==null||url.isEmpty())return null;
-        if(playlistCovers.containsKey(url))return playlistCovers.get(url);
-        if(loadingCovers.size()<4&&loadingCovers.add(url))Compat.background(()->{
-            BufferedImage image=downloadCover(url,128);
-            main.accept(()->{
-                loadingCovers.remove(url);
-                playlistCovers.put(url,image);
-                if(playlistCovers.size()>32)playlistCovers.remove(playlistCovers.keySet().iterator().next());
-                dirty++;
-            });
-        });
+    BufferedImage playlistCover(Library.Playlist list){
+        if(list==null||list.cover==null||list.cover.isEmpty())return null;
+        if(playlistCovers.containsKey(list.id))return playlistCovers.get(list.id);
+        if(loadingCovers.size()<3&&loadingCovers.add(list.id)){
+            if(artworkRelay){
+                int seq=send("coverImage","id",list.id,"kind","playlist");
+                coverRequests.put(seq,list);
+            }else downloadPlaylistCover(list);
+        }
         return null;
+    }
+    private void downloadPlaylistCover(Library.Playlist list){
+        Compat.background(()->{
+            BufferedImage image=downloadCover(list.cover,128);
+            main.accept(()->cachePlaylistCover(list.id,image));
+        });
+    }
+    private void cachePlaylistCover(String id,BufferedImage image){
+        loadingCovers.remove(id);
+        playlistCovers.put(id,image);
+        if(playlistCovers.size()>32)playlistCovers.remove(playlistCovers.keySet().iterator().next());
+        dirty++;
     }
     private static BufferedImage downloadCover(String url,int size){
         String resized=url.contains("?")?url:url+"?param="+size+"y"+size;

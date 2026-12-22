@@ -89,6 +89,9 @@ function playlists(api,radio) {
     return response;
   }
 
-  return {clear,handles:op=>playlistOps.has(op),request};
+  function cover(session,id) {
+    return session.playlistAccess?.get(id)?.list.cover;
+  }
+  return {clear,handles:op=>playlistOps.has(op),request,cover};
 }
 module.exports={playlists};
