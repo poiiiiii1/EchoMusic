@@ -4,7 +4,7 @@
 
 **让每一次冒险，都有喜欢的音乐相伴。**
 
-在 Minecraft 里遇见你的网易云音乐。  
+在 Minecraft 里遇见你的网易云音乐。<br>
 从一首歌的独享，到整个服务器的合唱，把熟悉的旋律带进方块世界。🌌
 
 ![Minecraft](https://img.shields.io/badge/Minecraft-Paper%20%2B%20Fabric-62B47A?style=flat-square)
