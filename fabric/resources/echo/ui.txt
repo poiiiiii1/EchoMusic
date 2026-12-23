@@ -244,3 +244,4 @@ welcome|欢迎回来|Welcome back
 hudType|游戏内显示|In-game display
 guestName|未登录|Guest
 nowTitle|正在播放|Now playing
+noDolby|这首歌未返回杜比音源，已按实际音质播放|No Dolby stream. Playing the available quality.

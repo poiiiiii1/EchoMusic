@@ -438,3 +438,29 @@ test('An asynchronous rotation lookup cannot preempt or replace a request',async
  await new Promise(r=>setImmediate(r));
  assert.equal(radio.current.id,'3');assert.equal(radio.queue.length,0);
 });
+
+test('All named qualities use the level-aware player and report the returned source',async t=>{
+ const app=service({...api,song_url_v1:async({id,level,crypto,immerseType})=>{
+   assert.equal(crypto,'weapi');
+   if(level==='sky')assert.equal(immerseType,'ste2');
+   const type=level==='vivid'?'av3a':/^(standard|higher|exhigh)$/.test(level)?'mp3':'flac';
+   return {body:{data:[{id,code:200,url:'https://m1.music.126.net/test',type,level:level==='dolby'?'jyeffect':level}]}};
+ }},cfg,()=>{});
+ t.after(()=>app.close());
+ for(const level of 'standard higher exhigh lossless hires jyeffect sky vivid dolby jymaster'.split(' ')){
+   await app.game({op:'join',user:level,name:level});
+   const media=await app.game({user:level,op:'native',payload:{op:'solo',id:'1',level}});
+   assert.equal(media.level,level==='dolby'?'jyeffect':level);
+   if(level==='vivid')assert.equal(media.format,'av3a');
+ }
+});
+
+test('Retry only transient track lookups, never account actions or provider restrictions',async()=>{
+ const {call}=require('../bridge/music.cjs');
+ let n=0;
+ const once=async()=>{if(!n++)throw {status:502};return {body:{code:200}}};
+ assert.equal((await call({song_url_v1:once},'song_url_v1',{})).body.code,200);
+ assert.equal(n,2);
+ n=0;await assert.rejects(call({login_logout:once},'login_logout',{}));assert.equal(n,1);
+ n=0;await assert.rejects(call({song_url_v1:async()=>{n++;throw {body:{code:-460}}}},'song_url_v1',{}));assert.equal(n,1);
+});

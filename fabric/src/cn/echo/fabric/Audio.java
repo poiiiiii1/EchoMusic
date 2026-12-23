@@ -117,7 +117,12 @@ final class Audio {
         in.mark(16);
         byte[] head=Compat.bytes(in,12);in.reset();
         String magic=new String(head,java.nio.charset.StandardCharsets.ISO_8859_1);
-        if(magic.startsWith("fLaC")){
+        if("av3a".equals(format)){
+            String local=System.getenv("LOCALAPPDATA");
+            Path vivid=local==null?null:Paths.get(local,"EchoMusic","vivid","echo-vivid.exe");
+            if(vivid==null||!Files.isRegularFile(vivid))throw new UnsupportedAudioFileException("AV3A");
+            pipe(in,token,monitor,new ProcessBuilder(vivid.toString()).start(),null,true);
+        }else if(magic.startsWith("fLaC")){
             try(AudioInputStream pcm=FlacStream.open(in)){render(pcm,token,monitor,"FLAC");}
         }else if(magic.startsWith("RIFF")){
             try(AudioInputStream pcm=AudioSystem.getAudioInputStream(in)){render(pcm,token,monitor,"WAV");}
@@ -169,6 +174,9 @@ final class Audio {
         }catch(IOException|RuntimeException e){
             removeDecoderCache(scratch);throw e;
         }
+        pipe(compressed,token,monitor,process,scratch,false);
+    }
+    private void pipe(InputStream compressed,int token,Monitor monitor,Process process,Path scratch,boolean vivid)throws Exception{
         if(epoch!=token){closeDecoder(process,scratch);return;}
         decoderProcess=process;
         Compat.background(()->{
@@ -181,8 +189,16 @@ final class Audio {
                 while(epoch==token&&(n=compressed.read(b))>=0)input.write(b,0,n);
             }catch(IOException ignored){}
         });
-        try(AudioInputStream decoded=AudioSystem.getAudioInputStream(new BufferedInputStream(process.getInputStream()))){
-            render(decoded,token,monitor,"FFmpeg");
+        try(DataInputStream raw=new DataInputStream(new BufferedInputStream(process.getInputStream()))){
+            if(vivid){
+                int rate=Integer.reverseBytes(raw.readInt());
+                if(rate<8000||rate>192000)throw new UnsupportedAudioFileException("AV3A rate");
+                try(AudioInputStream decoded=new AudioInputStream(raw,new AudioFormat(rate,16,2,true,false),AudioSystem.NOT_SPECIFIED)){
+                    render(decoded,token,monitor,"AV3A");
+                }
+            }else try(AudioInputStream decoded=AudioSystem.getAudioInputStream(raw)){
+                render(decoded,token,monitor,"FFmpeg");
+            }
         }finally{
             closeDecoder(process,scratch);
             if(epoch==token)decoderProcess=null;

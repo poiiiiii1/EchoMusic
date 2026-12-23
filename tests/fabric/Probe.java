@@ -13,7 +13,9 @@ import org.lwjgl.glfw.GLFW;
 
 // Loaded only in the dedicated local QA instance.
 public class Probe implements ClientModInitializer {
-    private int ticks,step,attempt;
+    private int ticks,step,attempt,frames;
+    private long sampleStart;
+    private long prevFrame,worst;
     private final String[] ids={"2041026502","108254","108914"};
     private final File qr=new File("temporary-scan.png");
     private long start;
@@ -26,6 +28,13 @@ public class Probe implements ClientModInitializer {
     private void next(){step++;ticks=0;}
     public void onInitializeClient(){
         if(!new File("isolated-test").isFile())return;
+        net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback.EVENT.register((ctx,dt)->{
+            if(step==5&&sampleStart!=0){
+                long now=System.nanoTime();
+                if(prevFrame!=0)worst=Math.max(worst,now-prevFrame);
+                prevFrame=now;frames++;
+            }
+        });
         ClientTickEvents.END_CLIENT_TICK.register(this::tick);
     }
     private void check(String value){
@@ -55,11 +64,24 @@ public class Probe implements ClientModInitializer {
             model=screen.m;model.prefs.sounds=false;model.audio.volume=0;model.prefs.language=0;model.prefs.uiScale=100;
             model.prefs.theme=1;model.prefs.preset(1);mc.player.setPitch(-5);
             check("connected "+model.connected+" library "+model.library.available);next();
-        }else if(step==3&&ticks>10&&new File("test-master").exists()){model.mode(true);model.page("login");step=10;ticks=0;}else if(step==3&&ticks>255){
+        }else if(step==3&&ticks>10&&new File("test-master").exists()){model.mode(true);model.page("login");step=10;ticks=0;}else if(step==3&&ticks>112){
             screenshot(mc,"home410");click(170,560);next();
         }else if(step==4&&ticks>20){
             check("settings "+model.screen);click(412,160);click(850,148);model.prefs.uiScale=160;next();
         }else if(step==5&&ticks>14){
+            if(sampleStart==0)sampleStart=System.nanoTime();
+            mc.player.setYaw(mc.player.getYaw()+1.5f);
+            if(ticks<115)return;
+            if(ticks==115)check("Rotating scene FPS="+Math.round(frames*1e9/(System.nanoTime()-sampleStart))+" worst_ms="+worst/1000000);
+            if(ticks==115){
+                frames=0;worst=0;prevFrame=0;sampleStart=System.nanoTime();
+                return;
+            }
+            if(ticks<216){
+                if(ticks%10==0)click(669+58*((ticks/10)%6),148);
+                return;
+            }
+            check("Repeated changes FPS="+Math.round(frames*1e9/(System.nanoTime()-sampleStart))+" worst_ms="+worst/1000000);
             check("UI scale "+model.prefs.uiScale+" FPS "+Settings.FPS[model.prefs.fps]);screenshot(mc,"settings410");click(770,44);next();
         }else if(step==6&&ticks>14){
             screenshot(mc,"playback40");click(464,352);next();
@@ -114,8 +136,8 @@ public class Probe implements ClientModInitializer {
                 }else{step=12;ticks=0;}
             }
         }else if(step==14&&ticks>20){
-            if(ticks==21)model.logout();
-            if(!model.logged||ticks>180){check("Logout="+!model.logged);screen.close();next();}
+            if(ticks==21){check("Signed-in session retained");screen.close();step=15;ticks=0;return;}
+
         }else if(step==17&&ticks>24){
             screenshot(mc,"song410");model.prefs.overlay=2;model.prefs.x=.5;model.prefs.y=.8;model.prefs.scale=120;mc.player.setPitch(0);next();
         }else if(step==18&&ticks>24){

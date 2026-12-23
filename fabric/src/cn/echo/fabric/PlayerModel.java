@@ -333,7 +333,7 @@ final class PlayerModel {
         qualityDue=0;streamSeq=soloSeq=0;attempted=nextQuality=-1;readingMedia=false;qualityFailure="";
     }
     private String bitrate(){return Integer.toString(Settings.BITRATES[Math.min(attempted,Settings.BITRATES.length-1)]);}
-    private String requestedQuality(){return qualityLevels?Settings.QUALITY_IDS[attempted]:"";}
+    private String requestedQuality(){return qualityLevels&&attempted>=0?Settings.QUALITY_IDS[attempted]:"";}
     private void beginAttempt(){
         attempted=nextQuality>=0?nextQuality:prefs.quality;
         nextQuality=-1;readingMedia=false;audio.error="";error="";
@@ -704,6 +704,7 @@ final class PlayerModel {
         audio.duration=track==null?0:track.ms;
         actualBitrate=data.has("br")?data.get("br").getAsInt():0;
         actualLevel=str(data,"level");
+        if("dolby".equals(requestedQuality())&&!"dolby".equals(actualLevel))qualityReason=t("noDolby");
         if(qualityReason.isEmpty()&&!requestedQuality().isEmpty()&&!requestedQuality().equals(actualLevel))
             qualityReason=actualLevel.isEmpty()?t("unspecified"):t("different");
         error="";

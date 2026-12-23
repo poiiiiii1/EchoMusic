@@ -1,4 +1,4 @@
-param([switch]$Start,[switch]$VanillaMenu)
+param([switch]$Start,[switch]$VanillaMenu,[string]$TestVersion)
 $ErrorActionPreference='Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
 $mc="$env:USERPROFILE\Desktop\mc\.minecraft"
@@ -22,6 +22,7 @@ New-Item -ItemType Directory "$d\mods","$d\meta","$d\probe" -Force | Out-Null
 Set-Content "$d\isolated-test" 'localhost only'
 Copy-Item -LiteralPath "$game\mods\fabric-api-0.116.19+1.21.1.jar" -Destination "$d\mods" -Force
 $version=(Get-Content 'fabric\resources\fabric.mod.json' -Raw | ConvertFrom-Json).version
+if($TestVersion){$version=$TestVersion}
 $mod="EchoMusic-Fabric-1.21.1-$version.jar"
 Get-ChildItem -LiteralPath "$d\mods" -Filter 'EchoMusic-Fabric-*.jar' | Where-Object Name -ne $mod | ForEach-Object {
  Move-Item -LiteralPath $_.FullName -Destination "$($_.FullName).disabled" -Force
@@ -43,7 +44,7 @@ Check-Exit
 & "$jdk\jar.exe" uf "$d\mods\probe.jar" -C "$d\meta" fabric.mod.json
 Check-Exit
 if(!$Start){return}
-Set-Content "$d\options.txt" -Encoding utf8NoBOM -Value @('version:3955','lang:zh_cn','renderDistance:3','simulationDistance:5','maxFps:120','guiScale:2','pauseOnLostFocus:false','soundCategory_master:0.0','onboardAccessibility:false','skipMultiplayerWarning:true','tutorialStep:none','enableVsync:false')
+Set-Content "$d\options.txt" -Encoding utf8NoBOM -Value @('version:3955','lang:zh_cn','renderDistance:3','simulationDistance:5','maxFps:260','guiScale:2','pauseOnLostFocus:false','soundCategory_master:0.0','onboardAccessibility:false','skipMultiplayerWarning:true','tutorialStep:none','enableVsync:false')
 Set-Content "$d\checks.log" -Value ''
 $arg=@('-Xmx1000M','-Xms128M','-XX:ActiveProcessorCount=4','-Djava.awt.headless=true','-Dfile.encoding=UTF-8',"-Djava.library.path=$game\$v-natives",'-cp',$cp,'net.fabricmc.loader.impl.launch.knot.KnotClient','--username',$username,'--version','FabricTest','--gameDir',$d,'--assetsDir',"$mc\assets",'--assetIndex','17','--accessToken','0','--width','1350','--height','840')
 $a=($arg | ForEach-Object {'"'+$_+'"'}) -join ' '

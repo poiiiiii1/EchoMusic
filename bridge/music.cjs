@@ -43,7 +43,18 @@ function lrc(raw) {
 async function call(api,method,opts,timeout=10500) {
   let timer;
   try {
-    const res=await Promise.race([api[method](opts),new Promise((_,reject)=>{
+    const read=async()=>{
+      try{return await api[method](opts);}
+      catch(e){
+        const status=Number(e?.body?.code??e?.status);
+        const transient=[502,503,504].includes(status)||(!status&&['ECONNRESET','ETIMEDOUT','EAI_AGAIN'].includes(e?.code));
+        if(!transient||!['song_detail','song_url','song_url_v1'].includes(method))throw e;
+        await new Promise(resolve=>setTimeout(resolve,350));
+        if(!timer)throw e;
+        return api[method](opts);
+      }
+    };
+    const res=await Promise.race([read(),new Promise((_,reject)=>{
       timer=setTimeout(()=>reject(new UserError('网易云响应超时，请稍后再试')),timeout);
     })]);
     if(!res || !res.body) fail('网易云没有返回数据');
@@ -53,7 +64,7 @@ async function call(api,method,opts,timeout=10500) {
     if([301,401].includes(Number(e?.body?.code??e?.status)))throw new UserError('网易云登录已过期，请重新扫码','AUTH_REQUIRED');
     if(e?.body?.code===-460) fail('网易云暂时限制了本次请求（-460），请稍后再试');
     fail('网易云连接失败，请稍后再试');
-  } finally {clearTimeout(timer)}
+  } finally {clearTimeout(timer);timer=null}
 }
 class Radio {
   constructor(api,config,emit,clock=()=>performance.now()) {

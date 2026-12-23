@@ -39,14 +39,17 @@ final class Surface {
         }
         long now=PlayerModel.now();
         // Limit updates even while moving the mouse. Static menus keep their GPU texture.
-        if(last==0||now-last>=interval&&(stamp!=key||now-last>=500)){
+        if(last==0||now-last>=interval&&(stamp!=key||now-last>=1500)){
             boolean full=last==0;
             last=now;key=stamp;
             render.accept(canvas);
             int[] px=((DataBufferInt)canvas.getRaster().getDataBuffer()).getData();
             int top=th,bottom=-1;
+            java.awt.Rectangle rect=deck==null?null:deck.damage;
+            int first=rect==null?0:Math.max(0,rect.y*th/Deck.H-2);
+            int end=rect==null?th:Math.min(th,(rect.y+rect.height)*th/Deck.H+3);
             if(full){top=0;bottom=th-1;}
-            else for(int y=0;y<th;y++){
+            else for(int y=first;y<end;y++){
                 int k=y*tw;
                 if(!java.util.Arrays.equals(previous,k,k+tw,px,k,k+tw)){
                     top=Math.min(top,y);bottom=y;
@@ -65,11 +68,11 @@ final class Surface {
         if(canvas==null||opacity<=0||w<=0||h<=0)return;
         int tw=canvas.getWidth(),th=canvas.getHeight();
         ctx.draw();
-        glass.draw(deck,left,top,w,h);
         float u=0;int pixels=tw;
         float a=(float)Settings.unit(opacity);
         RenderSystem.setShaderColor(1,1,1,a);
         RenderSystem.enableBlend();RenderSystem.defaultBlendFunc();
+        glass.draw(deck,left,top,w,h);
         ctx.drawTexture(id,left,top,w,h,u,0f,pixels,th,tw,th);
         RenderSystem.disableBlend();
         RenderSystem.setShaderColor(1,1,1,1);

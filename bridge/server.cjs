@@ -8,8 +8,7 @@ const {accountStore,validCookie}=require('./accounts.cjs');
 const message=e=>e instanceof UserError?e.message:'暂时无法完成操作，请稍后再试';
 const qualities=new Set([128000,192000,320000]);
 const levels=new Set(['standard','higher','exhigh','lossless','hires','jyeffect','sky','vivid','dolby','jymaster']);
-const formats=new Set(['mp3','flac','wav','aac','m4a','mp4','ogg','opus','ec3','eac3','mha','mhm']);
-const mp3Rates=new Map([['standard',128000],['higher',192000],['exhigh',320000]]);
+const formats=new Set(['mp3','flac','wav','aac','m4a','mp4','ogg','opus','ec3','eac3','mha','mhm','av3a']);
 function service(api,cfg,send) {
   const radio=new Radio(api,cfg,state=>send({event:'state',state}));
   const browse=playlists(api,radio);
@@ -70,11 +69,10 @@ function service(api,cfg,send) {
   async function source(s,track,br,level,stillCurrent) {
     const epoch=s.epoch;
     const auth=s.cookie?{cookie:s.cookie}:{};
-    // Use the library's authenticated music.163.com playback RPC for master streams.
-    // Same account, one request per level. Never treat previews as tracks.
-    const {body}=level&&!mp3Rates.has(level)?
-      await call(api,'song_url_v1',{id:track.id,level,crypto:level==='jymaster'?'weapi':'eapi',...(level==='sky'?{immerseType:'ste2'}:{}),...auth}):
-      await call(api,'song_url',{id:track.id,br:mp3Rates.get(level)||br,...auth});
+    // Keep the chosen level and the player's account on the same playback API.
+    const {body}=level?
+      await call(api,'song_url_v1',{id:track.id,level,crypto:'weapi',...(level==='sky'?{immerseType:'ste2'}:{}),...auth}):
+      await call(api,'song_url',{id:track.id,br,...auth});
     if(Number(body.code)===-460)fail('网易云暂时限制了本次请求（-460），请稍后再试');
     const item=body.data?.find(x=>String(x.id)===track.id);
     if(epoch!==s.epoch || !stillCurrent()) fail('播放状态已更新');
@@ -84,7 +82,7 @@ function service(api,cfg,send) {
       if(item&&Number(item.code)!==200&&Number.isInteger(Number(item.code)))fail('网易云未提供完整音源 · '+Number(item.code));
       fail(s.cookie?'当前账号没有完整播放权限，或歌曲暂不可用':'该曲需会员、购买或暂不可用，请扫码后重试');
     }
-    const ext=/\.(flac|mp3|wav|m4a|mp4|aac|eac3)$/i.exec(new URL(item.url).pathname)?.[1];
+    const ext=/\.(flac|mp3|wav|m4a|mp4|aac|eac3|av3a)$/i.exec(new URL(item.url).pathname)?.[1];
     const mime=String(item.type||ext||item.encodeType||'').toLowerCase().replace(/^audio\//,'');
     const format=({mpeg:'mp3','x-flac':'flac','x-wav':'wav','x-m4a':'m4a','mp4a-latm':'aac','e-ac-3':'eac3'}[mime]||mime||'mp3');
     if(!formats.has(format)||(!level&&format!=='mp3')) fail('该音源的格式暂不支持，请选择其他音质');
