@@ -4,7 +4,7 @@ import java.awt.*;
 import java.awt.geom.*;
 import java.util.List;
 
-/** Both the HUD and the world panel use the same lyric clock and font metrics. */
+/** Use the playback clock and measured glyph advances for timed lyric fills. */
 final class Karaoke {
     static double boundary(PlayerModel.Lyric row,long position,long end){
         int[] a=row.words;
@@ -48,7 +48,7 @@ final class Karaoke {
         g.clip(new Rectangle2D.Double(x,cy-size,edge,2*size));g.setColor(sung);g.drawString(str,x,y);
         g.setClip(clip);
     }
-    static void rolling(Graphics2D g,PlayerModel m,boolean floating){
+    static void rolling(Graphics2D g,PlayerModel m){
         int current=m.index();
         if(current<0)return;
         int step=52;
@@ -58,14 +58,14 @@ final class Karaoke {
         for(int i=Math.max(0,current-2);i<=Math.min(current+1,rows.size()-1);i++){
             int y=76+(int)Math.round((i-current+shift)*step);
             if(y<0||y>160)continue;
-            if(i==current&&(m.prefs.style!=0||floating)){
+            if(i==current&&(m.prefs.style!=0)){
                 paint(g,m,i,320,y,592,26,new Color(0xffafbdbe,true),new Color(0xff82ffdb,true));
                 String pair=m.paired(rows.get(i));
                 if(!pair.isEmpty())caption(g,pair,y+26,14,208);
             }else if(i==current){
                 caption(g,rows.get(i).text,y,26,255);
                 String pair=m.paired(rows.get(i));if(!pair.isEmpty())caption(g,pair,y+26,14,208);
-            }else if(m.prefs.style!=1||floating)caption(g,rows.get(i).text,y,16,Math.max(0,239-Math.abs(y-76)));
+            }else if(m.prefs.style!=1)caption(g,rows.get(i).text,y,16,Math.max(0,239-Math.abs(y-76)));
         }
         g.setClip(clip);
     }

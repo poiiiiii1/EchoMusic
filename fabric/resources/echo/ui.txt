@@ -1,4 +1,4 @@
-home|正在播放|Now playing
+home|主页|Home
 search|搜索|Search
 explore|发现音乐|Discover
 library|我的歌单|My playlists
@@ -87,10 +87,6 @@ sound|界面音效|UI sounds
 level|音效音量|Sound volume
 overlay|游戏内显示|In game
 island|灵动岛|Island
-world|场景歌词|World lyrics
-sky|天空|Sky
-ground|地面|Ground
-both|天地|Both
 mix|歌词语言|Lyrics
 mix0|原文|Original
 mix1|译文|Translation
@@ -219,10 +215,10 @@ id|歌曲 ID|Song ID
 loadingAudio|正在加载音源|Loading audio
 drag|拖动歌词后松开鼠标保存|Drag and release to save
 frameRate|界面帧率上限|UI frame limit
-look|界面预设|Appearance
+look|玻璃样式|Glass style
 fast|流畅|Fast
-soft|柔和|Soft
-clearLook|通透|Clear
+soft|液态玻璃|Liquid
+clearLook|极光霜蓝|Aurora
 contrast|高对比|Contrast
 islandSize|灵动岛大小|Island size
 normal|标准|Regular
@@ -232,6 +228,19 @@ islandStyle|灵动岛样式|Island layout
 compact|简约|Compact
 coverStyle|封面|Artwork
 wordsStyle|逐字歌词|Karaoke
-pin|定在前方|Pin
 fixed|固定歌词|Fixed lyrics
-locate|重定位|Repin
+rose|玫瑰雾|Rose
+amber|暖琥珀|Amber
+songCard|歌曲卡片|Song card
+vinyl|唱片|Vinyl
+timeStyle|进度|Time
+general|界面|Interface
+sourceName|网易云音乐|NetEase Music
+discoverGroup|网易云发现|Discover
+mineGroup|我的音乐|My music
+quick|快捷操作|Quick actions
+shortSearch|搜索音乐|Search music
+welcome|欢迎回来|Welcome back
+hudType|游戏内显示|In-game display
+guestName|未登录|Guest
+nowTitle|正在播放|Now playing

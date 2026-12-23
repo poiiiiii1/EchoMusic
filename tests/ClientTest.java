@@ -30,7 +30,7 @@ public class ClientTest {
         var im=new BufferedImage(1040,672,BufferedImage.TYPE_INT_ARGB);
         m.prefs.sounds=false;
         art.menu(im,0,0,true);ImageIO.write(im,"png",new File("build/fabric/menu.png"));
-        check(art.click(170,596)&&m.screen.equals("lyrics"),"open lyrics");
+        check(art.click(270,596)&&m.screen.equals("lyrics"),"open lyrics");
         art.menu(im,0,0,true);art.wheel(1);
         check(art.click(528,276),"select lyric");
         m.discovery=true;
@@ -48,9 +48,15 @@ public class ClientTest {
         ui.page("settings");view.menu(im,0,0,true);
         check(view.click(850,148)&&Settings.FPS[ui.prefs.fps]==60,"change UI cap");
         check(view.click(660,224)&&ui.prefs.preset==0,"fast preset");
-        check(view.click(942,308)&&ui.prefs.islandScale()==150,"extra large island");
-        check(view.click(946,466)&&ui.prefs.world==4,"pin lyrics");
-        check(view.click(938,48)&&ui.prefs.overlay==2&&ui.prefs.world==0,"fixed HUD");
+        check(view.click(942,408)&&ui.prefs.islandScale()==170,"extra large island");
+        for(int i=0;i<6;i++){
+            check(view.click(686+(i%3)*120,220+(i/3)*38)&&ui.prefs.preset==i,"glass preset "+i);
+        }
+        for(int i=0;i<5;i++){
+            check(view.click(675+70*i,484)&&ui.prefs.islandStyle==i,"island layout "+i);
+        }
+        check(view.click(946,332)&&ui.prefs.overlay==3,"song card HUD");
+        check(view.click(854,332)&&ui.prefs.overlay==2,"fixed HUD");
         ui.track=m.track;ui.lines=m.lines;ui.audio.sync(33800,true);ui.page("lyrics");
         var preview=new BufferedImage(1664,1075,BufferedImage.TYPE_INT_ARGB);
         new Deck(ui).menu(preview,0,0,true);
@@ -79,7 +85,7 @@ public class ClientTest {
         m.page("home");art.menu(im,0,0,true);
         var hud=new BufferedImage(960,240,BufferedImage.TYPE_INT_ARGB);
         m.prefs.overlay=2;art.hud(hud,false,0,-1,0);ImageIO.write(hud,"png",new File("build/fabric/lyrics.png"));
-        art.menu(im,0,0,true);check(art.click(64,508)&&m.screen.equals("login")&&m.qrSeq>0,"login button");
+        art.menu(im,0,0,true);check(art.click(170,560)&&m.screen.equals("settings"),"settings gear");art.menu(im,0,0,true);check(art.click(944,44)&&m.screen.equals("login")&&m.qrSeq>0,"login button");
         m.response(JsonParser.parseString("{\"op\":\"check\",\"seq\":0,\"code\":803}").getAsJsonObject());
         state.addProperty("logged",true);state.addProperty("seq",3);
         state.add("member",JsonParser.parseString("{\"nick\":\"测试\",\"tier\":\"SVIP\"}"));

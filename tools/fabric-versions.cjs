@@ -10,7 +10,7 @@ const release=path.join(root,'dist/Fabric-'+version);
 const src=path.join(root,'fabric/src/cn/echo/fabric');
 const files=fs.readdirSync(src).filter(f=>f.endsWith('.java'));
 const libDir=path.join(mc,'libraries');
-const jars=fs.readdirSync(libDir,{recursive:true}).filter(f=>/^(fabric-loader-0\.20\.1|lwjgl(-glfw)?-3\.3\.3|gson-2\.10\.1|netty-(buffer|common|transport|codec)-4\.1\.97.Final|guava-32.*|datafixerupper-8.*|brigadier-1\.3.*|authlib-6.*|joml-1\.10\.5|slf4j-api-2.*|fastutil-8.*|jsr305-3.*)\.jar$/.test(path.basename(f))).map(f=>path.join(libDir,f));
+const jars=fs.readdirSync(libDir,{recursive:true}).filter(f=>/^(fabric-loader-0\.20\.1|lwjgl(-glfw|-opengl)?-3\.3\.3|gson-2\.10\.1|netty-(buffer|common|transport|codec)-4\.1\.97.Final|guava-32.*|datafixerupper-8.*|brigadier-1\.3.*|authlib-6.*|joml-1\.10\.5|slf4j-api-2.*|fastutil-8.*|jsr305-3.*)\.jar$/.test(path.basename(f))).map(f=>path.join(libDir,f));
 const remap=path.join(root,'build/fabric/remapper.jar');
 const work=path.join(root,'build/fabric');
 const requested=process.argv.slice(2);
@@ -124,41 +124,11 @@ async function build(v){
  for(const sub of ['generated','classes','resources'])fs.mkdirSync(dir+'/'+sub,{recursive:true});
  for(const cls of fs.readdirSync(dir+'/classes',{recursive:true}).filter(s=>s.endsWith('.class')))fs.unlinkSync(path.join(dir,'classes',cls));
  for(const name of files){
-  if(k===219&&name==='WorldLyrics.java')continue;
+  if(k!==211&&name==='GlassRenderer.java')continue;
   if(name==='Wire.java'&&k<205)continue;
-  let raw=fs.readFileSync(k!==211&&name==='WorldLyrics.java'?path.join(root,'tools','WorldLyricsCompat.java.template'):src+'/'+name,'utf8').replace(/\r\n/g,'\n');
-  if(k!==211){
-    if(name==='EchoClient.java')raw=raw.replace('private final WorldLyrics scene=new WorldLyrics();','').replace('scene.release();','').replace('scene.draw(c,model,art)','WorldLyrics.draw(c,model)');
-    if(name==='Surface.java')raw=raw.replace(/if\(full\)\{texture.upload[\s\S]*?\n            \}/,'texture.upload();texture.setFilter(true,false);');
-    if(name==='Deck.java')raw=raw.replace(',s.world==4?"locate":"pin"','');
-    if(name==='Settings.java')raw=raw.replace('world,0,4','world,0,3');
-  }
+  let raw=fs.readFileSync(k!==211&&name==='Surface.java'?path.join(root,'tools','SurfaceCompat.java.template'):src+'/'+name,'utf8').replace(/\r\n/g,'\n');
   let out=name.match(/^(PlayerScreen|EchoClient|Surface|Wire)\./)?(modernGame?modern(raw,k):named(raw,k)):raw;
-  if(name==='EchoClient.java'&&k===219)out=out.replace(/^.*WorldRenderEvents.*$/m,'');
-  if(name==='EchoClient.java'&&k>=220)out=out.replace('v1.WorldRenderEvents.AFTER_ENTITIES',modernGame?'v1.level.LevelRenderEvents.COLLECT_SUBMITS':'v1.world.WorldRenderEvents.AFTER_ENTITIES');
-  if(name==='WorldLyrics.java'){
-    if(k<194)out=out.replace('TextRenderer.TextLayerType.NORMAL','false');
-    if(k<193)out=out.replaceAll('RotationAxis','Vec3f').replaceAll('rotationDegrees','getDegreesQuaternion');
-    if(k<180)out=out.replace('getPositionMatrix()', 'getModel()');
-    if(k>=220)out=out.replaceAll('c.camera()', 'mc.gameRenderer.getCamera()').replace('getPos()', 'getCameraPos()');
-    if(k>=220&&!modernGame)out=out.replace('v1.WorldRenderContext','v1.world.WorldRenderContext').replace('c.matrixStack()','c.matrices()');
-    if(modernGame)out=out.replace('v1.WorldRenderContext','v1.level.'+(k>=264?'LevelSubmitContext':'LevelRenderContext'))
-      .replace('draw(WorldRenderContext','draw('+(k>=264?'LevelSubmitContext':'LevelRenderContext'))
-      .replaceAll('MinecraftClient','Minecraft').replace('mc.options.hudHidden',k>=262?'mc.gui.hud.isHidden()':'mc.options.hideGui')
-      .replace('net.minecraft.client.font.TextRenderer','net.minecraft.client.gui.Font')
-      .replace('net.minecraft.client.util.math.MatrixStack','com.mojang.blaze3d.vertex.PoseStack')
-      .replace('net.minecraft.util.math.RotationAxis','com.mojang.math.Axis')
-      .replace('||c.consumers()==null','').replace('MatrixStack pose=c.matrixStack()', 'PoseStack pose=c.poseStack()')
-      .replace('pose.push()','pose.pushPose()').replace('pose.pop()', 'pose.popPose()')
-      .replaceAll('pose.multiply(RotationAxis.POSITIVE_', 'pose.mulPose(Axis.').replaceAll('.rotationDegrees(', 'P.rotationDegrees(')
-      .replace('mc.gameRenderer.getCamera().getYaw()', 'mc.player.getYRot()')
-      .replace('mc.player.getY()-mc.gameRenderer.getCamera().getCameraPos().y','-mc.player.getEyeHeight()')
-      .replace('mc.textRenderer.getWidth(line)','mc.font.width(line)')
-      .replace(/mc\.textRenderer\.draw.*;/,'c.submitNodeCollector().order(0).submitText(pose,-w*.5f,0,net.minecraft.network.chat.Component.literal(line).getVisualOrderText(),true,Font.DisplayMode.NORMAL,15728880,0xffedfffa,0,0);');
-  }
   if(name==='EchoClient.java'&&modernGame)out=out.replace('getHandle()','handle()').replace('getMainHandStack()', 'getMainHandItem()').replaceAll('net.minecraft.item.', 'net.minecraft.world.item.').replaceAll('currentScreenHandler','containerMenu').replaceAll('net.minecraft.screen.GenericContainerScreenHandler','net.minecraft.world.inventory.ChestMenu').replace('chest.getRows()', 'chest.getRowCount()').replace('getStack()','getItem()').replace('model.t("disconnected")),true);','model.t("disconnected")));');
-  if(name==='WorldLyrics.java'&&k>=263)out=out.replaceAll('pose.mulPose(','pose.rotate(');
-  if(name==='Deck.java'&&k===219)out=out.replace(/        choice\("world".*/, '        text(t("unavailable"),640,248,344,14,sub);');
   if(name==='PlayerScreen.java'&&modernGame)out=out.replace('getHandle()', 'handle()');
   const f='generated/'+name;fs.writeFileSync(dir+'/'+f,out);sources.push(f);
  }

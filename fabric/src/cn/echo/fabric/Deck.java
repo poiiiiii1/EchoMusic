@@ -11,11 +11,29 @@ import java.util.function.*;
 final class Deck {
     static final int W=1040,H=672;
     static final int XS=4,S=8,M=12,PAD=16,L=20,XL=24,SMALL=32,ROW=40,BIG=48;
-    static final String[] NAV={"home","search","explore","library","queue","history","lyrics","playback","settings"};
-    static final String[] HUD={"off","island","fixed"};
+    static final String[] NAV={"home","search","explore","library","queue","history","lyrics","settings"};
+    static final String[] HUD={"off","island","fixed","songCard"};
     private final PlayerModel m;
     private final Settings s;
-    private final Frost frost=new Frost(W,H);
+    final Rectangle pane=new Rectangle();
+    double designW,designH;
+    int radius;
+    private Color tint;
+    private long gear;
+    private int lastDirty;
+    private BufferedImage lastCanvas;
+    private Rectangle hoverArea;
+    private long clockSecond;
+    private boolean wasDark;
+    int glassInterval(){return Math.max(fast()?80:33,s.interval());}
+    private boolean settled;
+    boolean fast(){return s.preset==0;}
+    float phase(){return s.reduced?0:(PlayerModel.now()%600000)*.00034f;}
+    private void surface(int x,int y,int w,int h,int r,Color color){
+        pane.setBounds(x,y,w,h);radius=r;
+        box(x,y,w,h,r,color);
+        g.setColor(new Color(255,255,255,86));g.drawRoundRect(x,y,w-1,h-1,r*2,r*2);
+    }
     final Chime sound=new Chime();
     private Graphics2D g;
     private Color ink,sub,faint,card,raised,accent,onAccent,hover;
@@ -55,20 +73,21 @@ final class Deck {
     }
     private void colors(){
         boolean night=s.dark();
-        ink=new Color(night?0xf3f7f6:0x172320);sub=new Color(night?0xb2c2c1:0x4c6260);
-        faint=new Color(night?0x91a3a4:0x627572);card=new Color(night?0x1d272b:0xffffff);
-        raised=new Color(night?0x2a363a:0xeef3f2);accent=new Color(night?0x82e1c6:0x096e5b);
-        if(s.preset==3){
-            ink=night?Color.WHITE:Color.BLACK;sub=night?new Color(0xdde8eb):new Color(0x243632);
-            faint=sub;card=night?new Color(0x090d11):Color.WHITE;
-            raised=night?new Color(0x283438):new Color(0xe0eeeb);
-            accent=night?new Color(0x69ffd1):new Color(0x00513f);
-        }
-        onAccent=new Color(night?0x102b25:0xffffff);hover=new Color(night?0x17ffffff:0x13000000,true);
+        int[] dark={0x18212e,0x182331,0x101827,0x080e17,0x321c2b,0x32211b};
+        int[] light={0xeef2f6,0xe1efff,0xdce5ff,0xf9fbff,0xffe6f0,0xffefdb};
+        int[] vivid={0x82b8ff,0x64a8ff,0x98aaff,0x70f4da,0xff9fc8,0xffbf7b};
+        int[] deep={0x335f9e,0x145fc1,0x4458bb,0x004a44,0xa12760,0x984d10};
+        int alpha=new int[]{202,158,170,225,170,174}[s.preset];
+        tint=new Color((alpha<<24)|(night?dark:light)[s.preset],true);
+        ink=new Color(night?0xf7fbff:0x13243b);sub=new Color(night?0xd5e1f1:0x334862);
+        faint=sub;card=new Color(night?0x38132640:0x48ffffff,true);
+        raised=new Color(night?0x30a5c8f3:0x73ffffff,true);
+        accent=new Color((night?vivid:deep)[s.preset]);
+        onAccent=new Color(night?0x0b192d:0xffffff);hover=new Color(night?0x26ffffff:0x18233d68,true);
     }
     private Graphics2D begin(BufferedImage img,int w,int h){
         Graphics2D a=img.createGraphics();
-        a.setComposite(AlphaComposite.Clear);a.fillRect(0,0,img.getWidth(),img.getHeight());
+        if(w!=W){a.setComposite(AlphaComposite.Clear);a.fillRect(0,0,img.getWidth(),img.getHeight());lastCanvas=null;}
         a.setComposite(AlphaComposite.SrcOver);a.scale(img.getWidth()/(double)w,img.getHeight()/(double)h);
         a.setRenderingHint(RenderingHints.KEY_ANTIALIASING,RenderingHints.VALUE_ANTIALIAS_ON);
         a.setRenderingHint(RenderingHints.KEY_INTERPOLATION,RenderingHints.VALUE_INTERPOLATION_BILINEAR);
@@ -230,7 +249,7 @@ final class Deck {
         long time=PlayerModel.now();
         long animation=Math.max(Math.max(start,turn),Math.max(flow,touch));
         int hash=31*m.dirty+m.pageId().hashCode();
-        if(time-animation<720||drag!=null)return hash*31+(int)time;
+        if(time-animation<(s.reduced?90:620)||drag!=null)return hash*31+(int)time;
         if(!mini){
             int hovered=0;
             for(int i=hits.size()-1;i>=0;i--){
@@ -243,14 +262,32 @@ final class Deck {
             }
             hash=hash*31+hovered;
         }
-        if(m.track!=null)hash=hash*31+(int)(m.position()/(m.screen.equals("lyrics")?8:250));
+        if(m.track!=null)hash=hash*31+(int)(m.position()/(m.screen.equals("lyrics")?8:mini?250:1000));
         return hash*31+(inputFocus?(int)(time/500):0)+(time<m.noticeUntil?1:0);
     }
     void menu(BufferedImage image,int x,int y,boolean active){
-        now=PlayerModel.now();mx=x;my=y;focused=active;hint="";hits.clear();limit=0;colors();
+        now=PlayerModel.now();
+        boolean stable=s.reduced||now-Math.max(Math.max(start,turn),Math.max(flow,touch))>620;
+        Hit next=null;
+        long second=m.position()/1000;
+        for(Hit a:hits)if(a.contains(x,y))next=a;
+        Rectangle clip=null;
+        if(stable&&settled&&wasDark==s.dark()&&lastCanvas==image&&m.dirty==lastDirty&&page.equals(m.pageId())&&drag==null
+           &&now>m.noticeUntil+600&&hint.isEmpty()&&(next==null||next.label.isEmpty())&&!inputFocus){
+            if(hoverArea!=null)clip=new Rectangle(hoverArea);
+            if(next!=null)clip=clip==null?new Rectangle(next):clip.union(next);
+            if(m.track!=null&&(second!=clockSecond||m.screen.equals("lyrics"))){
+                Rectangle clock=m.screen.equals("lyrics")?new Rectangle(248,144,752,512):new Rectangle(312,560,444,100);
+                clip=clip==null?clock:clip.union(clock);
+            }
+            if(clip!=null)clip.grow(10,10);
+        }
+        clockSecond=second;wasDark=s.dark();hoverArea=next;lastDirty=m.dirty;lastCanvas=image;settled=stable;
+        mx=x;my=y;focused=active;hint="";hits.clear();limit=0;colors();
         if(m.noticeUntil>now&&m.noticeUntil!=lastNotice){lastNotice=m.noticeUntil;sound.play(s,m.error.isEmpty()?20:19);}
         if(!page.equals(m.pageId())){
-            if(!page.isEmpty()){
+            settled=false;
+            if(!page.isEmpty()&&!s.reduced){
                 if(old==null||old.getWidth()!=image.getWidth()||old.getHeight()!=image.getHeight())
                     old=new BufferedImage(image.getWidth(),image.getHeight(),BufferedImage.TYPE_INT_ARGB);
                 Graphics2D save=old.createGraphics();save.setComposite(AlphaComposite.Src);
@@ -260,13 +297,22 @@ final class Deck {
         }
         if(m.track!=null&&!lastTrack.equals(m.track.id)){lastTrack=m.track.id;lyric=-1;}
         Graphics2D main=begin(image,W,H);
-        main.clip(new RoundRectangle2D.Double(0,0,W,H,48,48));
-        g=main;frost.background(g,s,focused);
+        designW=W;designH=H;g=main;
+        if(clip!=null)main.clip(clip);
+        main.setComposite(AlphaComposite.Clear);main.fillRect(0,0,W,H);
+        main.setComposite(AlphaComposite.Src);
+        surface(0,0,W,H,22,tint);
+        main.setComposite(AlphaComposite.SrcOver);
         panel(0,this::nav);
-        panel(1,this::drawPage);
+        if(settingsPage()&&now-gear<420&&!s.reduced){
+            Graphics2D saved=g;g=(Graphics2D)g.create();
+            double u=Settings.unit((now-gear-115)/260.);
+            g.clipRect(224,20,812,(int)(536*(1-Math.pow(1-u,3))));
+            drawPage();g.dispose();g=saved;
+        }else panel(1,this::drawPage);
         long elapsed=now-turn;
         int fade=s.reduced?120:160;
-        if(old!=null&&elapsed<fade){
+        if(old!=null&&elapsed<fade&&!s.reduced){
             Graphics2D overlay=(Graphics2D)main.create();
             overlay.clipRect(232,24,784,520);
             overlay.setComposite(AlphaComposite.SrcOver.derive(1-elapsed/(float)fade));
@@ -283,27 +329,43 @@ final class Deck {
             int w=Math.min(680,Math.max(96,message.length()*16+32));
             int left=hint.equals(message)?Math.min(W-w-16,Math.max(16,mx-w/2)):(W-w)/2;
             int top=hint.equals(message)?Math.max(8,my-48):504;
-            box(left,top,w,40,16,ink);center(message,left+8,top+20,w-16,14,card);
+            box(left,top,w,40,16,ink);center(message,left+8,top+20,w-16,14,s.dark()?Color.BLACK:Color.WHITE);
         }
         g.dispose();
     }
+    private boolean settingsPage(){return m.screen.equals("settings")||m.screen.equals("login")||m.screen.equals("playback");}
     private void nav(){
-        frost.glass(g,24,24,192,520,20,44,s.glass);
-        icon("wave",44,44,24,accent);text("EchoMusic",80,56,128,20,ink);
-        int selected=Arrays.asList(NAV).indexOf(m.screen);
-        if(m.screen.equals("comments"))selected=6;
-        if(selected>=7)selected++;
-        if(selected<0)selected=m.screen.equals("playlist")?3:10;
-        int top=selected==10?488:88+selected*40;
-        slides.computeIfAbsent("nav",k->new Slide()).select(new Rectangle(40,top,160,40));
-        for(int i=0;i<NAV.length;i++){
-            String id=NAV[i];int y=88+(i>=7?i+1:i)*40;
-            if(hit(40,y,160,40,"",()->{if(id.equals("explore"))m.explore(0);else m.page(id);}))box(40,y,160,40,12,hover);
-            Color c=slides.get("nav").current().contains(112,y+20)?onAccent:ink;
-            icon(id,52,y+10,20,c);text(t(id),84,y+20,112,14,c);
+        box(0,0,216,H,22,new Color(s.dark()?0x70101b2a:0x72eff6ff,true));
+        box(16,20,184,40,10,raised);
+        if(hit(16,20,184,40,"",()->{m.page("search");inputFocus=true;}))box(16,20,184,40,10,hover);
+        icon("search",28,30,20,sub);text(m.query.isEmpty()?t("shortSearch"):m.query,60,40,128,14,sub);
+        icon("music",28,82,20,accent);text(t("sourceName"),60,92,136,16,ink);
+        text(t("discoverGroup"),28,184,170,12,faint);
+        text(t("mineGroup"),28,354,170,12,faint);
+        String[] ids={"home","explore","ranks","history","library","queue","lyrics"};
+        int[] ys={120,204,244,284,376,416,456};
+        String selected=m.screen.equals("comments")?"lyrics":m.screen.equals("playlist")?"library":
+            m.screen.equals("explore")&&m.library.feed==1?"ranks":m.screen;
+        Slide slide=slides.computeIfAbsent("nav",k->new Slide());
+        for(int i=0;i<ids.length;i++)if(ids[i].equals(selected))slide.select(new Rectangle(16,ys[i],184,40));
+        for(int i=0;i<ids.length;i++){
+            String id=ids[i];int y=ys[i];
+            if(hit(16,y,184,40,"",()->{
+                if(id.equals("explore")||id.equals("ranks"))m.explore(id.equals("ranks")?1:0);else m.page(id);
+            }))box(16,y,184,40,10,hover);
+            Color c=slide.to!=null&&Arrays.asList(ids).contains(selected)&&slide.current().contains(96,y+20)?onAccent:ink;
+            icon(id,30,y+10,20,c);text(t(id),64,y+20,128,14,c);
         }
-        if(hit(40,488,160,40,"",()->m.page("login")))box(40,488,160,40,12,hover);
-        art(m.portrait(m.avatar),48,492,32,16,true);text(m.logged?m.nick:t("login"),88,508,108,14,selected==10?onAccent:ink);
+        box(16,536,184,48,14,raised);
+        tool("palette","theme",32,544,()->{s.theme=s.dark()?0:1;m.saveSettings();});
+        tool("refresh","refresh",92,544,m::recommend);
+        if(hit(148,540,44,40,t("settings"),()->{gear=PlayerModel.now();m.page("settings");}))box(148,540,44,40,10,hover);
+        AffineTransform tr=g.getTransform();
+        if(!s.reduced&&now-gear<310)g.rotate(Math.PI*(1-Math.pow(1-Settings.unit((now-gear)/310.),3)),170,560);
+        icon("settings",158,548,24,settingsPage()?accent:ink);g.setTransform(tr);
+        art(m.portrait(m.avatar),24,608,36,18,true);
+        text(m.logged?m.nick:t("guestName"),72,617,128,14,ink);
+        text("EchoMusic",72,638,128,12,sub);
     }
     private void transport(int x,int y){
         if(m.solo)tool("prev","prev",x,y+8,()->m.advance(-1,false));
@@ -315,24 +377,32 @@ final class Deck {
         tool("next","next",x+104,y+8,m.track==null?null:m::skip);
     }
     private void bar(){
-        frost.glass(g,24,560,992,88,20,44,s.glass);
-        art(m.cover,48,580,48,12,false);
-        hit(40,576,280,56,t("lyrics"),()->m.page("lyrics"));
-        text(m.track==null?t("empty"):m.track.name,108,592,208,16,ink);
-        text(m.track==null?t(m.solo?"solo":"shared"):m.track.artist,108,616,208,12,sub);
-        transport(448,568);
-        text(time(m.position()),332,628,52,12,sub);
-        rail(384,618,264,m.track==null?0:m.position()/(double)m.track.ms,m.solo&&m.track!=null?m::seek:null);
-        text(time(m.track==null?0:m.track.ms),660,628,60,12,sub);
-        tool(m.solo?"solo":"shared","mode",728,588,()->m.page("playback"));
-        text(m.actualLabel(),768,604,92,12,sub);
-        rail(864,594,120,s.volume*.01,k->{s.volume=(int)Math.round(k*100);m.audio.volume=s.volume*.01f;});
+        box(232,560,784,96,16,card);
+        art(m.cover,248,578,60,12,false);
+        hit(240,568,252,80,t("lyrics"),()->m.page("lyrics"));
+        text(m.track==null?t("empty"):m.track.name,320,596,164,16,ink);
+        text(m.track==null?t(m.solo?"solo":"shared"):m.track.artist,320,620,164,12,sub);
+        transport(552,568);
+        text(time(m.position()),492,632,48,12,sub);
+        rail(540,622,164,m.track==null?0:m.position()/(double)m.track.ms,m.solo&&m.track!=null?m::seek:null);
+        text(time(m.track==null?0:m.track.ms),712,632,48,12,sub);
+        tool(m.solo?"solo":"shared","mode",784,592,()->m.mode(!m.solo));
+        text(m.actualLabel(),832,590,152,12,sub);
+        rail(832,610,152,s.volume*.01,k->{s.volume=(int)Math.round(k*100);m.audio.volume=s.volume*.01f;});
     }
     private void drawPage(){
         boolean back=m.screen.equals("playlist")||m.expandedComment!=null;
         if(back)tool("back","back",232,28,m::back);
         String title=m.screen.equals("playlist")&&m.library.selected!=null?m.library.selected.name:
             t(m.screen.equals("comments")?"lyrics":m.screen.equals("login")&&m.logged?"account":m.screen);
+        if(settingsPage()){
+            title=t("settings");
+            choice("settingsTabs",548,28,468,new String[]{"general","playback",m.logged?"account":"login"},
+                m.screen.equals("settings")?0:m.screen.equals("playback")?1:2,i->{
+                    String target=i==0?"settings":i==1?"playback":"login";
+                    if(!m.screen.equals(target))m.page(target);
+                });
+        }else if(m.screen.equals("home"))title=t("welcome")+(m.logged?"  "+m.nick:"");
         text(title,back?276:236,44,460,24,ink);
         if(m.screen.equals("lyrics")||m.screen.equals("comments"))
             choice("lyricsTabs",696,28,320,new String[]{"lyrics","comments"},m.screen.equals("lyrics")?0:1,i->{
@@ -426,7 +496,7 @@ final class Deck {
         int top=104,count=7;
         switch(m.screen){
             case "search":
-                box(256,104,368,40,12,inputFocus?accent:raised);box(260,108,360,32,8,raised);
+                box(256,104,368,40,12,raised);if(inputFocus)box(272,140,332,2,1,accent);
                 text(m.query.isEmpty()?t("searchHint"):m.query,272,124,328,14,m.query.isEmpty()?sub:ink);
                 if(inputFocus&&now%1000<560)box(608,116,4,16,4,accent);
                 hit(256,104,368,40,"",()->inputFocus=true);
@@ -491,25 +561,18 @@ final class Deck {
         toggle("motion",256,352,s.reduced,()->{s.reduced=!s.reduced;m.saveSettings();});
         toggle("sound",256,400,s.sounds,()->{s.sounds=!s.sounds;m.saveSettings();});
         slider("level",256,460,336,s.effects,0,100,"%",v->s.effects=v);
-        choice("overlay",640,28,351,HUD,s.overlay,this::overlay);
         text(t("frameRate")+"   FPS",640,108,348,16,ink);
         choice("fps",640,132,348,new String[]{"20","30","45","60","90","120"},s.fps,i->s.fps=i);
-        text(t("look"),640,188,348,16,ink);
-        choice("look",640,212,348,new String[]{"fast","soft","clearLook","contrast"},s.preset,s::preset);
-        text(t("islandSize"),640,268,348,16,ink);
-        choice("islandSize",640,292,348,new String[]{"normal","large","larger"},s.islandSize,i->s.islandSize=i);
-        text(t("islandStyle"),640,348,348,16,ink);
-        choice("islandStyle",640,372,348,new String[]{"compact","coverStyle","wordsStyle"},s.islandStyle,i->s.islandStyle=i);
-        text(t("world"),640,428,348,16,ink);
-        choice("world",640,452,350,new String[]{"off","ground","sky","both",s.world==4?"locate":"pin"},s.world,this::world);
+        text(t("look"),640,184,348,16,ink);
+        grid("look",640,204,3,120,38,112,new String[]{"fast","soft","clearLook","contrast","rose","amber"},s.preset,i->{s.preset(i);m.saveSettings();});
+        text(t("hudType"),640,296,348,16,ink);
+        choice("overlay",640,316,352,HUD,s.overlay,this::overlay);
+        text(t("islandSize"),640,372,348,16,ink);
+        choice("islandSize",640,392,348,new String[]{"normal","large","larger"},s.islandSize,i->s.islandSize=i);
+        text(t("islandStyle"),640,448,348,16,ink);
+        choice("islandStyle",640,468,350,new String[]{"compact","coverStyle","wordsStyle","vinyl","timeStyle"},s.islandStyle,i->s.islandStyle=i);
     }
-    private void overlay(int i){
-        s.overlay=i;if(i==2)s.world=0;
-    }
-    private void world(int i){
-        s.world=i;s.pinRevision++;
-        if(i!=0&&s.overlay==2)s.overlay=0;
-    }
+    private void overlay(int i){s.overlay=i;}
     private void playback(){
         text(t("space"),256,116,360,16,ink);
         choice("direction",256,144,352,new String[]{"direction0","direction1","direction2","direction3"},s.direction,i->s.direction=i);
@@ -609,25 +672,30 @@ final class Deck {
         }
         return PlayerModel.now()<modeUntil;
     }
-    void worldPanel(BufferedImage image){
-        Graphics2D canvas=begin(image,640,160);
-        canvas.setColor(new Color(0xe00d1518,true));canvas.fillRoundRect(8,8,624,144,48,48);
-        Karaoke.rolling(canvas,m,true);canvas.dispose();
-    }
     void hud(BufferedImage image,boolean mini,int blocks,int progress,long since){
         colors();now=PlayerModel.now();hits.clear();mx=my=-1;
-        g=begin(image,640,160);
-        if(s.overlay==2&&!mini){
+        g=begin(image,640,160);designW=640;designH=160;
+        if(s.overlay==3&&!mini){
+            surface(12,8,416,120,24,tint);
+            if(m.track!=null){
+                art(m.cover,28,24,88,16,false);
+                text(m.track.name,132,40,272,21,ink);
+                text(m.track.artist,132,68,264,15,sub);
+                text(time(m.position()),132,96,64,13,ink);
+                box(198,94,202,5,3,raised);
+                box(198,94,(int)(202*Settings.unit(m.position()/(double)Math.max(1,m.track.ms))),5,3,accent);
+            }
+        }else if(s.overlay==2&&!mini){
             int idx=m.index();
-            box(8,8,624,144,24,new Color(0xcd10191b,true));
+            surface(8,8,624,144,24,new Color(0xb014233a,true));
             if(m.screen.equals("position"))center(t("drag"),32,80,576,16,Color.WHITE);
             else if(idx<0)center(m.track==null?t("lyrics"):m.track.name,32,80,576,20,Color.WHITE);
-            else Karaoke.rolling(g,m,false);
+            else Karaoke.rolling(g,m);
         }else{
             double u=mini?(s.reduced?1:Settings.unit(spring(now-since,280,16))):0;
-            int base=s.islandStyle==0?328:400;
-            int w=(int)(base+(480-base)*u),h=(int)(72+72*u),x=(640-w)/2;
-            box(x,8,w,h,28,card);
+            int base=s.islandStyle==0?496:584;
+            int w=(int)(base+(624-base)*u),h=(int)(96+48*u),x=(640-w)/2;
+            surface(x,8,w,h,s.islandStyle==4?22:46,tint);
             if(mini){
                 g.clipRect(x,8,w,h);
                 g.setComposite(AlphaComposite.SrcOver.derive((float)Settings.unit((now-since-(s.reduced?0:100))/120.)));
@@ -636,24 +704,33 @@ final class Deck {
                 g.setComposite(AlphaComposite.SrcOver.derive((float)Settings.unit((now-since-(s.reduced?0:130))/120.)));
                 transport(252,64);rail(112,120,416,m.track==null?0:m.position()/(double)m.track.ms,m.solo?m::seek:null);
             }else if(module()||progress>=0||blocks>0){
+                boolean state=module();
                 String id=m.muted?"mute":m.solo?"solo":"shared";
-                String label=module()?t(id)+"   "+t("on"):progress>=0?t("chest")+"  "+progress+"%":blocks+" "+t("blocks");
-                icon(module()?id:progress>=0?"wave":"blocks",x+24,30,28,accent);
-                center(label,x+52,44,w-76,18,ink);
+                String label=state?t(id)+"   "+t("on"):progress>=0?t("chest")+"  "+progress+"%":blocks+" "+t("blocks");
+                if(!state&&progress>=0){
+                    g.setStroke(new BasicStroke(4));g.setColor(accent);g.drawArc(x+36,38,36,36,90,-progress*360/100);
+                }else icon(state?id:"blocks",x+36,38,36,accent);
+                center(label,x+72,56,w-112,24,ink);
             }else if(m.track!=null){
-                if(s.islandStyle==1){
-                    art(m.cover,x+12,18,52,16,false);
-                    text(m.track.name,x+80,32,w-104,18,ink);
-                    text(m.track.artist,x+80,55,w-104,14,sub);
-                }else if(s.islandStyle==2&&m.index()>=0){
-                    Karaoke.paint(g,m,m.index(),320,42,w-32,19,sub,accent);
+                int left=100,span=w-140;
+                if(s.islandStyle==2&&m.index()>=0){
+                    Karaoke.paint(g,m,m.index(),320,52,w-64,26,sub,accent);
+                    left=56;span=w-112;
+                }else if(s.islandStyle==0){
+                    icon(m.solo?"solo":"shared",x+36,38,36,accent);
+                    text(m.track.name,x+96,52,w-136,24,ink);
                 }else{
-                    icon(m.solo?"solo":"shared",x+20,30,26,accent);
-                    text(m.track.name,x+60,42,w-84,18,ink);
+                    int extra=s.islandStyle==4?100:0;
+                    if(s.islandStyle==3){
+                        box(x+16,20,72,72,36,new Color(0x101421));
+                        art(m.cover,x+26,30,52,26,false);
+                    }else art(m.cover,x+16,20,72,18,false);
+                    text(m.track.name,x+104,38,w-148-extra,22,ink);
+                    text(m.track.artist,x+104,65,w-148-extra,16,sub);
+                    if(extra>0)text(time(m.position()),x+w-110,52,96,22,accent);
                 }
-                int left=s.islandStyle==1?80:28,span=w-left-28;
-                box(x+left,69,span,3,2,raised);
-                box(x+left,69,(int)(span*Settings.unit(m.position()/(double)Math.max(1,m.track.ms))),3,2,accent);
+                box(x+left,84,span,4,2,raised);
+                box(x+left,84,(int)(span*Settings.unit(m.position()/(double)Math.max(1,m.track.ms))),4,2,accent);
             }
         }
         g.dispose();

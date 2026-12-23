@@ -53,27 +53,29 @@ public class Probe implements ClientModInitializer {
             mc.getNetworkHandler().sendChatCommand("music");next();
         }else if(step==2&&screen!=null&&ticks>25){
             model=screen.m;model.prefs.sounds=false;model.audio.volume=0;model.prefs.language=0;model.prefs.uiScale=100;
+            model.prefs.theme=1;model.prefs.preset(1);mc.player.setPitch(-5);
             check("connected "+model.connected+" library "+model.library.available);next();
-        }else if(step==3&&ticks>10&&new File("test-master").exists()){model.mode(true);model.page("login");step=10;ticks=0;}else if(step==3&&ticks>100){
-            screenshot(mc,"home40");click(88,468);next();
+        }else if(step==3&&ticks>10&&new File("test-master").exists()){model.mode(true);model.page("login");step=10;ticks=0;}else if(step==3&&ticks>255){
+            screenshot(mc,"home410");click(170,560);next();
         }else if(step==4&&ticks>20){
-            check("settings "+model.screen);click(304,160);click(850,148);model.prefs.uiScale=160;next();
+            check("settings "+model.screen);click(412,160);click(850,148);model.prefs.uiScale=160;next();
         }else if(step==5&&ticks>14){
-            check("UI scale "+model.prefs.uiScale+" FPS "+Settings.FPS[model.prefs.fps]);screenshot(mc,"settings40");click(88,428);next();
+            check("UI scale "+model.prefs.uiScale+" FPS "+Settings.FPS[model.prefs.fps]);screenshot(mc,"settings410");click(770,44);next();
         }else if(step==6&&ticks>14){
             screenshot(mc,"playback40");click(464,352);next();
         }else if(step==7&&ticks>14){
-            check("solo "+model.solo+" screen="+model.screen);click(84,148);next();
+            check("solo "+model.solo+" screen="+model.screen);click(84,40);next();
         }else if(step==8&&ticks>14){
             model.editQuery("晚风");model.search();next();
         }else if(step==9&&ticks>16&&(!model.pending||ticks>300)){
             check("results "+model.results.size()+" "+model.note);screenshot(mc,"search40");
-            click(88,508);check("after login click "+model.screen);next();
+            click(170,560);step=23;ticks=0;
+        }else if(step==23&&ticks>16){click(946,44);check("after login click "+model.screen);step=10;ticks=0;
         }else if(step==10&&ticks>20&&(model.code!=null||ticks>250)){
             if(!new File("test-master").exists()){
                 check("QR "+(model.code!=null)+" status="+model.loginStatus);screen.close();
-                model.prefs.world=4;model.prefs.overlay=0;model.prefs.style=2;model.prefs.lyricMix=0;
-                model.track=new PlayerModel.Song();model.track.id="1";model.track.name="EchoMusic";model.track.ms=180000;
+                model.prefs.islandSize=2;model.prefs.overlay=3;model.prefs.style=2;model.prefs.lyricMix=0;
+                model.track=new PlayerModel.Song();model.track.id="1";model.track.name="晚风与星光";model.track.artist="EchoMusic";model.track.ms=180000;
                 var prev=new PlayerModel.Lyric();prev.text="在晚风吹来的时候";prev.at=0;
                 var line=new PlayerModel.Lyric();line.text="我收集了一整片星空";line.at=1000;
                 line.words=new int[]{1000,900,1,1900,900,2,2800,900,3,3700,900,4,4600,900,5,5500,900,6,6400,900,7,7300,900,8,8200,900,9};
@@ -115,16 +117,12 @@ public class Probe implements ClientModInitializer {
             if(ticks==21)model.logout();
             if(!model.logged||ticks>180){check("Logout="+!model.logged);screen.close();next();}
         }else if(step==17&&ticks>24){
-            screenshot(mc,"pinned401");model.prefs.world=0;model.prefs.overlay=2;model.prefs.x=.5;model.prefs.y=.8;model.prefs.scale=120;mc.player.setPitch(0);next();
+            screenshot(mc,"song410");model.prefs.overlay=2;model.prefs.x=.5;model.prefs.y=.8;model.prefs.scale=120;mc.player.setPitch(0);next();
         }else if(step==18&&ticks>24){
-            screenshot(mc,"fixed401");model.prefs.overlay=1;model.prefs.islandStyle=2;next();
+            screenshot(mc,"fixed410");model.prefs.overlay=1;model.prefs.islandStyle=2;next();
         }else if(step==19&&ticks>24){
             if(ticks<40)return;
-            screenshot(mc,"island401");model.prefs.world=3;model.prefs.overlay=0;mc.player.setPitch(-16);next();
-        }else if(step==20&&ticks>24){
-            screenshot(mc,"sky40");mc.player.setPitch(28);next();
-        }else if(step==21&&ticks>24){
-            screenshot(mc,"ground40");model.track=null;model.prefs.world=0;model.prefs.overlay=2;
+            screenshot(mc,"island410");model.track=null;model.prefs.overlay=2;
             model.lines=java.util.List.of();model.translated=java.util.List.of();
             if(!new File("test-live-track").isFile()){step=15;ticks=0;return;}
             model.prefs.quality=0;

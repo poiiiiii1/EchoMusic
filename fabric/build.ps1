@@ -20,7 +20,7 @@ $inter=(Get-ChildItem -LiteralPath "$Game\.fabric\remappedJars" -Recurse -Filter
 if(!$inter){throw 'Start Fabric once before building'}
 $api=(Get-ChildItem -LiteralPath "$Game\.fabric\processedMods" -Filter '*.jar' | Where-Object Name -Match '^fabric-(api-base|key-binding-api-v1|lifecycle-events-v1|networking-api-v1|rendering-v1)-' | Sort-Object Name | Group-Object {($_.Name -split '-\d+\.')[0]} | ForEach-Object {$_.Group[0].FullName})
 $loader=(Get-ChildItem "$MC\libraries\net\fabricmc\fabric-loader" -Filter 'fabric-loader-*.jar' -Recurse | Sort-Object Name -Descending | Select-Object -First 1).FullName
-$libs=(Get-ChildItem "$MC\libraries" -Recurse -File -Filter '*.jar' | Where-Object {$_.Name -match '^(lwjgl(-glfw)?-3\.3\.3|gson-2\.10\.1|netty-(buffer|common|transport|codec)-4\.1\.97.Final|guava-32.*|datafixerupper-8.*|brigadier-1\.3.*|authlib-6.*|joml-1\.10\.5|slf4j-api-2.*|fastutil-8.*|jsr305-3.*)\.jar$'} | ForEach-Object FullName)
+$libs=(Get-ChildItem "$MC\libraries" -Recurse -File -Filter '*.jar' | Where-Object {$_.Name -match '^(lwjgl(-glfw|-opengl)?-3\.3\.3|gson-2\.10\.1|netty-(buffer|common|transport|codec)-4\.1\.97.Final|guava-32.*|datafixerupper-8.*|brigadier-1\.3.*|authlib-6.*|joml-1\.10\.5|slf4j-api-2.*|fastutil-8.*|jsr305-3.*)\.jar$'} | ForEach-Object FullName)
 Push-Location $build
 try {
  if(!(Test-Path 'mappings\mappings.tiny')){& "$java\jar.exe" xf yarn.jar mappings/mappings.tiny;Assert-Ok}
