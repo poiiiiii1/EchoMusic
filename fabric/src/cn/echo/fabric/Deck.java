@@ -375,7 +375,7 @@ final class Deck {
     void menu(BufferedImage image,int x,int y,boolean active){
         now=PlayerModel.now();
         pulse=pressPulse();
-        boolean stable=s.reduced||now-turn>=160&&now-gear>=420;
+        boolean stable=s.reduced||now-turn>=160;
         Hit next=null;
         boolean notice=now<m.noticeUntil;
         long second=m.position()/1000;
@@ -458,12 +458,7 @@ final class Deck {
         }
         main.setComposite(AlphaComposite.SrcOver);
         nav();
-        if(settingsPage()&&now-gear<420&&!s.reduced){
-            Graphics2D saved=g;g=(Graphics2D)g.create();
-            double u=Settings.unit((now-gear-115)/260.);
-            g.clipRect(224,20,812,(int)(536*(1-Math.pow(1-u,3))));
-            drawPage();g.dispose();g=saved;
-        }else drawPage();
+        drawPage();
         long elapsed=now-turn;
         int fade=s.reduced?120:160;
         if(turn!=0&&old!=null&&elapsed<fade&&!s.reduced){
