@@ -8,10 +8,20 @@ import java.nio.file.*;
 /** Local preferences. Includes no session, QR code, music profile or server address. */
 final class Settings {
     private static final Gson GSON=new Gson();
-    int theme=1, style, scale=100, uiScale=100, quality=2, lyricMix=2, volume=54, order;
+    transient long pinRevision;
+    int theme=1, style=2, scale=100, uiScale=100, quality=2, lyricMix=2, volume=54, order;
     int overlay=1,world,day=7,night=19,language,effects=35;
     boolean reduced,sounds=true;
-    static final class Glass { double edgeRefraction=.35,dispersion=.25,specular=.5; }
+    static final int[] FPS={20,30,45,60,90,120};
+    int fps=1,preset=1,islandSize=1,islandStyle=1;
+    int interval(){return (1000+FPS[fps]-1)/FPS[fps];}
+    int islandScale(){return 100+25*islandSize;}
+    void preset(int i){
+        preset=i;
+        double[][] values={{0,0,.12},{.25,.12,.36},{.56,.32,.64},{.12,0,.8}};
+        glass.edgeRefraction=values[i][0];glass.dispersion=values[i][1];glass.specular=values[i][2];
+    }
+    static final class Glass { double edgeRefraction=.25,dispersion=.12,specular=.36; }
     Glass glass=new Glass();
     volatile int bass,treble,space=64,room,direction;
     transient volatile double bearing;
@@ -30,7 +40,9 @@ final class Settings {
         if(glass==null)glass=new Glass();
         glass.edgeRefraction=unit(glass.edgeRefraction);glass.dispersion=unit(glass.dispersion);glass.specular=unit(glass.specular);
         direction=clamp(direction,0,3);overlay=clamp(overlay,0,2);order=clamp(order,0,3);
-        world=clamp(world,0,3);day=clamp(day,0,23);night=clamp(night,0,23);
+        fps=clamp(fps,0,FPS.length-1);preset=clamp(preset,0,3);
+        islandSize=clamp(islandSize,0,2);islandStyle=clamp(islandStyle,0,2);
+        world=clamp(world,0,4);day=clamp(day,0,23);night=clamp(night,0,23);
         theme=clamp(theme,0,2);style=clamp(style,0,2);effects=clamp(effects,0,100);
         language=clamp(language,0,1);uiScale=clamp(uiScale,60,160);scale=clamp(scale,60,160);
         quality=clamp(quality,0,QUALITY_IDS.length-1);
@@ -41,7 +53,13 @@ final class Settings {
         if(file!=null&&Files.isRegularFile(file))try{
             if(Files.size(file)>4096)return new Settings();
             Settings p=GSON.fromJson(new String(Files.readAllBytes(file),StandardCharsets.UTF_8),Settings.class);
-            if(p!=null){p.validate();return p;}
+            if(p!=null){
+                // Earlier versions shared the island scale with subtitles.
+                if(!new String(Files.readAllBytes(file),StandardCharsets.UTF_8).contains("\"islandSize\"")){
+                    p.preset(1);
+                    if(p.world!=0){p.world=0;p.overlay=2;p.style=2;p.scale=112;p.x=.5;p.y=.86;}
+                }
+                p.validate();return p;}
         }catch(IOException|RuntimeException ignored){}
         return new Settings();
     }

@@ -223,7 +223,7 @@ final class PlayerModel {
     void useSuggestion(String text){editQuery(text);suggestDue=0;search();}
     void back(){
         if(screen.equals("comments")&&expandedComment!=null){expandedComment=null;dirty++;return;}
-        page(screen.equals("playlist")?library.from:screen.equals("appearance")?"settings":"home");
+        page(screen.equals("comments")?"lyrics":screen.equals("playlist")?library.from:"home");
     }
     void recommend(){
         if(!discovery||library.recommended.request!=0)return;
@@ -372,7 +372,7 @@ final class PlayerModel {
         resetTrack(null,Collections.emptyList());
         audio.sync(0,true);
         if(!solo){revision=-1;serial=-1;nextState=0;}
-        page(solo?"search":"home");
+        dirty++;
     }
     void pick(Song song){
         if(solo){
@@ -455,9 +455,10 @@ final class PlayerModel {
     }
     void lyrics(String value){
         if("mini".equals(value)){prefs.style=1;prefs.overlay=2;}
-        else if("full".equals(value)){prefs.style=0;prefs.overlay=2;}
+        else if("full".equals(value)){prefs.style=2;prefs.overlay=2;}
         else if("off".equals(value))prefs.overlay=0;
         else prefs.overlay=prefs.overlay==2?1:2;
+        if(prefs.overlay==2||"off".equals(value))prefs.world=0;
         saveSettings();
     }
     boolean owner(){return !solo&&track!=null&&(admin||(!rank.equals("guest")&&me.equals(track.owner)));}

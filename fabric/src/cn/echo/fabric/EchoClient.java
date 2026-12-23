@@ -19,6 +19,7 @@ import org.lwjgl.glfw.GLFW;
 public final class EchoClient implements ClientModInitializer {
     private PlayerModel model;
     private Deck art;
+    private final WorldLyrics scene=new WorldLyrics();
     private final Surface hud=new Surface("lyrics");
     private int direction=-1;
     private float origin;
@@ -41,10 +42,10 @@ public final class EchoClient implements ClientModInitializer {
         });
         ClientPlayConnectionEvents.DISCONNECT.register((handler,mc)->{
             if(model!=null){model.connected=false;model.audio.stop();}
-            model=null;art=null;chunks.reset();hud.release();menu.release();direction=-1;
+            model=null;art=null;chunks.reset();scene.release();hud.release();menu.release();direction=-1;
         });
         ClientTickEvents.END_CLIENT_TICK.register(this::tick);
-        net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents.AFTER_ENTITIES.register(c->WorldLyrics.draw(c,model));
+        net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents.AFTER_ENTITIES.register(c->scene.draw(c,model,art));
         HudRenderCallback.EVENT.register((ctx,tick)->drawHud(ctx));
     }
     private void send(JsonObject d){
@@ -107,11 +108,13 @@ public final class EchoClient implements ClientModInitializer {
         if(!module&&blocks==0&&progress<0&&(model.track==null||model.audio.paused||model.muted))return;
         net.minecraft.client.util.Window win=mc.getWindow();
         int sw=win.getScaledWidth(),sh=win.getScaledHeight();
-        int w=Math.min(sw,(int)Math.round(640*model.prefs.scale*.01/win.getScaleFactor())),h=w/4;
+        int w=Math.min(sw,(int)Math.round(640*(island?model.prefs.islandScale():model.prefs.scale)*.01/win.getScaleFactor())),h=w/4;
         int x=island?(sw-w)/2:(int)((sw-w)*model.prefs.x);
         int y=island?4:(int)((sh-h-32)*model.prefs.y);
         int percent=progress;
-        hud.draw(ctx,x,y,w,h,model.dirty+31*model.index()+blocks*1000+progress+(module?100000:0),model.prefs.style==2?40:250,
+        boolean timed=!island||model.prefs.islandStyle==2;
+        int tick=timed?(int)(model.position()/8):(int)(model.position()/1000);
+        hud.draw(ctx,x,y,w,h,model.dirty+31*model.index()+blocks*1000+progress+(module?100000:0)+tick,model.prefs.interval(),
             im->art.hud(im,false,blocks,percent,0));
     }
 }

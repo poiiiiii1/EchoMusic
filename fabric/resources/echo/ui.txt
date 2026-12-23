@@ -85,16 +85,12 @@ en|English|English
 motion|减少动态|Reduce motion
 sound|界面音效|UI sounds
 level|音效音量|Sound volume
-glass|玻璃材质|Glass
-refraction|边缘折射|Refraction
-dispersion|色散|Dispersion
-specular|高光|Highlights
 overlay|游戏内显示|In game
 island|灵动岛|Island
-world|沉浸歌词|World lyrics
+world|场景歌词|World lyrics
 sky|天空|Sky
 ground|地面|Ground
-both|地面与天空|Both
+both|天地|Both
 mix|歌词语言|Lyrics
 mix0|原文|Original
 mix1|译文|Translation
@@ -106,7 +102,7 @@ reset|复位|Reset
 style|歌词样式|Style
 style0|滚动|Scroll
 style1|单行|Single line
-style2|逐字|Karaoke
+style2|逐字滚动|Karaoke
 picks|精选歌单|Featured
 ranks|排行榜|Charts
 daily|每日推荐|Daily mix
@@ -222,3 +218,20 @@ console|控制台可使用 music status 或 music restart|Use music status or mu
 id|歌曲 ID|Song ID
 loadingAudio|正在加载音源|Loading audio
 drag|拖动歌词后松开鼠标保存|Drag and release to save
+frameRate|界面帧率上限|UI frame limit
+look|界面预设|Appearance
+fast|流畅|Fast
+soft|柔和|Soft
+clearLook|通透|Clear
+contrast|高对比|Contrast
+islandSize|灵动岛大小|Island size
+normal|标准|Regular
+large|大号|Large
+larger|特大|Extra large
+islandStyle|灵动岛样式|Island layout
+compact|简约|Compact
+coverStyle|封面|Artwork
+wordsStyle|逐字歌词|Karaoke
+pin|定在前方|Pin
+fixed|固定歌词|Fixed lyrics
+locate|重定位|Repin

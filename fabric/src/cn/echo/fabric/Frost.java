@@ -32,7 +32,7 @@ final class Frost {
     }
     void background(Graphics2D output,Settings s,boolean focused){
         long now=PlayerModel.now();
-        if(stamp==0||dark!=s.dark()||focused&&!s.reduced&&now-stamp>=96){
+        if(stamp==0||dark!=s.dark()||focused&&s.preset==2&&!s.reduced&&now-stamp>=240){
             phase+=Math.min(96,now-stamp)*.00035;stamp=now;dark=s.dark();
             int w=scene.getWidth(),h=scene.getHeight();
             Graphics2D g=scene.createGraphics();
@@ -65,6 +65,10 @@ final class Frost {
     private final long[] versions=new long[2];
     private BufferedImage pane;
     void glass(Graphics2D g,int x,int y,int w,int h,int radius,int thickness,Settings.Glass p){
+        if(p.edgeRefraction==0){
+            g.setColor(new Color(dark?0x182326:0xf1f8f6));
+            g.fillRoundRect(x,y,w,h,2*radius,2*radius);return;
+        }
         int slot=w==192&&h==520?0:w==992&&h==88?1:-1;
         long version=stamp+Double.doubleToLongBits(p.edgeRefraction)*31+Double.doubleToLongBits(p.dispersion)*17+Double.doubleToLongBits(p.specular);
         if(slot>=0&&controls[slot]!=null&&versions[slot]==version){

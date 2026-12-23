@@ -126,7 +126,13 @@ async function build(v){
  for(const name of files){
   if(k===219&&name==='WorldLyrics.java')continue;
   if(name==='Wire.java'&&k<205)continue;
-  const raw=fs.readFileSync(src+'/'+name,'utf8').replace(/\r\n/g,'\n');
+  let raw=fs.readFileSync(k!==211&&name==='WorldLyrics.java'?path.join(root,'tools','WorldLyricsCompat.java.template'):src+'/'+name,'utf8').replace(/\r\n/g,'\n');
+  if(k!==211){
+    if(name==='EchoClient.java')raw=raw.replace('private final WorldLyrics scene=new WorldLyrics();','').replace('scene.release();','').replace('scene.draw(c,model,art)','WorldLyrics.draw(c,model)');
+    if(name==='Surface.java')raw=raw.replace(/if\(full\)\{texture.upload[\s\S]*?\n            \}/,'texture.upload();texture.setFilter(true,false);');
+    if(name==='Deck.java')raw=raw.replace(',s.world==4?"locate":"pin"','');
+    if(name==='Settings.java')raw=raw.replace('world,0,4','world,0,3');
+  }
   let out=name.match(/^(PlayerScreen|EchoClient|Surface|Wire)\./)?(modernGame?modern(raw,k):named(raw,k)):raw;
   if(name==='EchoClient.java'&&k===219)out=out.replace(/^.*WorldRenderEvents.*$/m,'');
   if(name==='EchoClient.java'&&k>=220)out=out.replace('v1.WorldRenderEvents.AFTER_ENTITIES',modernGame?'v1.level.LevelRenderEvents.COLLECT_SUBMITS':'v1.world.WorldRenderEvents.AFTER_ENTITIES');

@@ -13,7 +13,7 @@ final class PlayerScreen extends Screen {
     private int dw,dh;
     private boolean moving;
     private double oldX,oldY;
-    private int priorOverlay;
+    private int priorOverlay,priorWorld;
     private boolean resizing;
     private final long opened=PlayerModel.now();
     PlayerScreen(PlayerModel model,Deck deck,Surface surface){
@@ -26,12 +26,14 @@ final class PlayerScreen extends Screen {
         double zoom=client.getWindow().getScaleFactor();
         boolean focus=GLFW.glfwGetWindowAttrib(client.getWindow().getHandle(),GLFW.GLFW_FOCUSED)!=0;
         dw=mini||position?640:Deck.W;dh=mini||position?160:Deck.H;
-        double factor=Math.min(Math.min((width-8.)/dw,(height-8.)/dh),(mini||position?m.prefs.scale:m.prefs.uiScale)*.01/zoom);
+        double factor=Math.min(Math.min((width-8.)/dw,(height-8.)/dh),(mini?m.prefs.islandScale():position?m.prefs.scale:m.prefs.uiScale)*.01/zoom);
         if(!resizing){w=Math.max(1,(int)Math.round(factor*dw));h=Math.max(1,(int)Math.round(factor*dh));}
         x=position?(int)((width-w)*m.prefs.x):(width-w)/2;
         y=position?(int)((height-h-32)*m.prefs.y):mini?4:(height-h)/2;
         int px=px(mx),py=py(my);
-        surface.prepare(w,h,m.dirty+31*px+py,focus?16:250,im->{
+        int interval=focus?m.prefs.interval():250;
+        int stamp=deck.frameKey(px,py,mini);
+        surface.prepare(w,h,stamp,interval,im->{
             if(mini||position)deck.hud(im,mini,0,-1,opened);else deck.menu(im,px,py,focus);
         });
         surface.paint(ctx,x,y,w,h,1);
@@ -41,7 +43,7 @@ final class PlayerScreen extends Screen {
     @Override public boolean mouseClicked(double a,double b,int button){
         if(m.screen.equals("position")){moving=true;return true;}
         if(a<x||a>x+w||b<y||b>y+h){close();return true;}
-        oldX=m.prefs.x;oldY=m.prefs.y;priorOverlay=m.prefs.overlay;
+        oldX=m.prefs.x;oldY=m.prefs.y;priorOverlay=m.prefs.overlay;priorWorld=m.prefs.world;
         resizing=m.screen.equals("settings")&&px(a)>=256&&px(a)<=592&&py(b)>=320&&py(b)<=340;
         return deck.click(px(a),py(b));
     }
@@ -70,7 +72,7 @@ final class PlayerScreen extends Screen {
     @Override public boolean keyPressed(int key,int scancode,int mods){
         if(key==GLFW.GLFW_KEY_F8||key==GLFW.GLFW_KEY_F9){close();return true;}
         if(key==GLFW.GLFW_KEY_ESCAPE){
-            if(m.screen.equals("position")){m.prefs.overlay=priorOverlay;m.prefs.x=oldX;m.prefs.y=oldY;moving=false;m.page("lyrics");}
+            if(m.screen.equals("position")){m.prefs.overlay=priorOverlay;m.prefs.world=priorWorld;m.prefs.x=oldX;m.prefs.y=oldY;moving=false;m.page("lyrics");}
             else if(m.screen.equals("home")||m.screen.equals("mini"))close();else m.back();
             return true;
         }
