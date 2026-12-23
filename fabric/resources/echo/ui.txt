@@ -1,0 +1,224 @@
+home|正在播放|Now playing
+search|搜索|Search
+explore|发现音乐|Discover
+library|我的歌单|My playlists
+queue|全服队列|Queue
+history|最近播放|History
+lyrics|歌词|Lyrics
+comments|歌曲评论|Comments
+playback|播放设置|Playback
+settings|设置|Settings
+login|扫码登录|Sign in
+account|网易云账号|Account
+playlist|歌单|Playlists
+songs|歌曲|Songs
+listeners|正在收听|Listening now
+nobody|暂无同步听众|No active listeners
+recommend|推荐歌单|For you
+searchHint|输入歌名、歌手或歌单|Song, artist or playlist
+shared|全服同步|Server
+solo|耳机模式|Headphones
+mode|收听模式|Listening mode
+empty|等待点歌|Nothing playing
+noResults|暂无内容|Nothing here yet
+noWords|暂无歌词|No lyrics available
+refresh|刷新|Refresh
+back|返回|Back
+close|关闭|Close
+play|播放|Play
+pause|暂停|Pause
+resume|继续|Resume
+mute|本机静音|Mute locally
+prev|上一首|Previous track
+next|下一首|Next track
+like|喜欢|Like
+unlike|取消喜欢|Unlike
+add|点歌|Request
+priority|插队|Play next
+remove|移除|Remove
+up|向上移|Move up
+down|向下移|Move down
+clear|清空|Clear
+stop|停止并清空|Stop and clear
+confirm|确认清空|Confirm
+order|播放顺序|Play order
+order0|顺序播放|In order
+order1|列表循环|Repeat all
+order2|单曲循环|Repeat one
+order3|随机播放|Shuffle
+rotation|无人点歌时|When queue ends
+off|关闭|Off
+on|开启|On
+all|播放全部|Play all
+collect|收藏|Save
+uncollect|取消收藏|Unsave
+hot|热门|Popular
+recent|最新|Latest
+follow|跟随播放|Follow playback
+logout|退出账号|Sign out
+remember|记住登录|Remember me
+unavailable|不可用|Unavailable
+member|刷新权益|Check plan
+scan|用网易云音乐 App 扫码|Scan with NetEase Music
+volume|音乐音量|Music volume
+quality|音质|Quality
+reconnect|重连音源|Reconnect
+space|空间音效|Spatial audio
+direction0|立体声|Stereo
+direction1|宽声场|Wide
+direction2|固定舞台|Stage
+direction3|环绕移动|Orbit
+width|声场宽度|Width
+room|混响|Reverb
+bass|低音|Bass
+treble|高音|Treble
+theme|界面风格|Theme
+day|日间|Light
+night|夜间|Dark
+auto|定时|Scheduled
+startDay|日间开始|Light from
+startNight|夜间开始|Dark from
+scale|界面大小|UI scale
+language|语言|Language
+zh|简体中文|简体中文
+en|English|English
+motion|减少动态|Reduce motion
+sound|界面音效|UI sounds
+level|音效音量|Sound volume
+glass|玻璃材质|Glass
+refraction|边缘折射|Refraction
+dispersion|色散|Dispersion
+specular|高光|Highlights
+overlay|游戏内显示|In game
+island|灵动岛|Island
+world|沉浸歌词|World lyrics
+sky|天空|Sky
+ground|地面|Ground
+both|地面与天空|Both
+mix|歌词语言|Lyrics
+mix0|原文|Original
+mix1|译文|Translation
+mix2|原文在上|Original first
+mix3|译文在上|Translation first
+size|歌词大小|Lyric size
+move|拖动定位|Position
+reset|复位|Reset
+style|歌词样式|Style
+style0|滚动|Scroll
+style1|单行|Single line
+style2|逐字|Karaoke
+picks|精选歌单|Featured
+ranks|排行榜|Charts
+daily|每日推荐|Daily mix
+fm|私人 FM|Personal FM
+liked|我喜欢|Liked songs
+recentFeed|听歌记录|Listening history
+radio|热门播客|Podcasts
+subscriptions|订阅播客|Subscriptions
+loading|加载中|Loading
+guest|访客|Guest
+regular|普通听众|Listener
+plus|乐迷|Fan
+pro|发烧友|Enthusiast
+dj|驻场 DJ|Resident DJ
+admin|管理员|Admin
+limit|同时点歌|Song limit
+left|今日剩余插队|Priority left
+blocks|块|blocks
+chest|开箱进度|Container
+copy|粘贴|Paste
+connected|已连接|Connected
+disconnected|当前服务器未连接 EchoMusic|EchoMusic is offline
+invalid|同步信息不完整，请重试|Sync failed. Try again
+loginNeeded|请先登录网易云音乐|Sign in to NetEase Music
+network|无法连接听歌服务|Cannot reach EchoMusic
+start|开始收听|Start listening
+previousPage|上一页|Previous page
+nextPage|下一页|Next page
+quality0|标准|Standard
+quality1|较高|Higher
+quality2|极高|High
+quality3|无损|Lossless
+quality4|Hi-Res|Hi-Res
+quality5|高清臻音|HD
+quality6|沉浸环绕声|Surround
+quality7|臻音全景声|Audio Vivid
+quality8|杜比全景声|Dolby Atmos
+quality9|超清母带|Master
+by|点歌人|Requested by
+status|服务状态|Service status
+help|命令帮助|Commands
+listen|打开播放器|Open player
+toggle|切换歌词|Toggle lyrics
+prompt|请在 45 秒内输入歌名或歌手，输入取消退出|Type a song or artist within 45 seconds or type cancel
+cancel|取消|Cancel
+install|请安装对应版本的 Fabric API 和 EchoMusic 模组|Install Fabric API and EchoMusic for your game version
+denied|没有点歌权限|Permission denied
+saved|已保存|Saved
+error|操作失败，请重试|Action failed. Try again
+confirmPhone|请在手机上确认|Confirm on your phone
+qrExpired|二维码已失效，请刷新|QR expired. Refresh to retry
+settingsFailed|设置写入失败，本次游戏仍有效|Settings could not be saved
+checking|未收到保存结果，正在核对登录设置|Checking sign-in settings
+fallback|已降档播放|Playing at a lower quality
+update|请更新服务器插件|Update the server plugin
+qrFailed|二维码加载失败，请点击刷新|Could not load QR code. Refresh to retry
+savedLogin|登录已保存，下次进服自动恢复|Sign-in saved for your next visit
+saveFailed|未能保存授权，本次登录仍有效|Could not save sign-in. This session is active
+sessionLogin|登录成功，仅本次连接有效|Signed in for this session
+pendingPlan|会员状态待确认|Checking plan
+signedOut|已退出网易云账号|Signed out
+unspecified|网易云没有标明音质档位|No quality label from NetEase
+different|网易云返回了其他档位，受单曲规格与账号权益影响|NetEase returned a different quality
+output|本机输出|Output
+decoders|内置 FLAC / AAC / MP3 解码，实际音质以网易云授权为准|FLAC / AAC / MP3. Availability depends on your plan
+deviceError|音频设备不可用，请检查默认输出|Check your audio output device
+codecError|不支持此音频编码|Unsupported codec
+truncated|音源提前中断|Stream ended early
+decodeError|连接或解码失败|Could not open or decode audio
+readError|音频读取中断|Audio read interrupted
+basic|普通用户|Free
+pack|音乐包|Music pass
+unknown|网易云用户|NetEase user
+limited|网易云暂时限制了本次请求（-460），请稍后再试|NetEase limited this request (-460). Try again later
+auth|网易云登录已过期，请重新扫码|Sign-in expired. Scan again
+required|此功能需要扫码登录网易云音乐|Sign in to NetEase Music first
+noSource|当前账号没有完整播放权限，或歌曲暂不可用|Full track unavailable on this account
+trial|网易云仅提供试听，请确认会员或购买权限|Preview only. Check your plan or purchase
+noAccess|该曲需会员、购买或暂不可用，请扫码后重试|Full track unavailable. Try signing in
+format|该音源的格式暂不支持，请选择其他音质|Unsupported format. Select another quality
+networkError|网易云连接失败，请稍后再试|NetEase connection failed
+timeout|网易云响应超时，请稍后再试|NetEase timed out
+notFound|没找到歌曲，换个关键词试试|No songs found
+duplicate|这首歌已经在播放或排队了|Already playing or queued
+full|队列已满，稍后再试|Queue full
+maxReached|你点播的歌曲已达上限|Song limit reached
+noPriority|今天没有剩余插队次数|No priority plays left today
+moveSuccess|已调整顺序|Queue updated
+guestOnly|当前等级仅可点歌|This rank can only request songs
+removed|已从队列中移除|Removed from queue
+stopped|已停止播放并清空队列|Stopped and cleared
+skipped|已切歌|Skipped
+paused|已暂停|Paused
+resumed|已继续播放|Resumed
+autoSet|已设置空队列歌单|Autoplay playlist set
+autoOff|自动播放已关闭|Autoplay off
+private|不能共享私密歌单|Private playlists cannot be shared
+listUnavailable|歌单为空或超出限制|Playlist empty or too large
+likedOk|已添加到我喜欢的音乐|Added to liked songs
+unlikedOk|已移出我喜欢的音乐|Removed from liked songs
+collected|已收藏歌单|Playlist saved
+uncollected|已取消收藏|Playlist removed
+subscribed|已订阅播客|Subscribed
+unsubscribed|已取消订阅|Unsubscribed
+retry|请等 {0} 秒再试|Try again in {0} s
+long|歌曲超过 {0} 分钟|Track exceeds {0} min
+requested|已点播「{0}」|Requested {0}
+queued|已点播「{0}」 · 排在第 {1} 首|Requested {0} at position {1}
+vote|已投票 · {0}|Skip votes   {0}
+unsupported|网易云未提供完整音源 · {0}|Full track unavailable   {0}
+restarted|已重启听歌服务，队列与登录状态已重置|Music service restarted. Queue and sessions reset
+console|控制台可使用 music status 或 music restart|Use music status or music restart
+id|歌曲 ID|Song ID
+loadingAudio|正在加载音源|Loading audio
+drag|拖动歌词后松开鼠标保存|Drag and release to save

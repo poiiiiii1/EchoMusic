@@ -24,7 +24,7 @@ test('Membership uses the signed-in account identifier when the first reply omit
  assert.equal(result.tier,'SVIP');
  assert.equal(result.nick,'测试');
 });
-const cfg={maxQueue:21,cooldown:1,perPlayer:1,maxMinutes:10,url:'http://127.0.0.1:17863'};
+const cfg={maxQueue:21,cooldown:1,perPlayer:1,maxMinutes:10};
 const api={
  song_detail:async({ids})=>({body:{songs:[{id:ids,name:'曲 '+ids,dt:10000,ar:[{name:'测试'}]}]}}),
  lyric:async()=>({body:{lrc:{lyric:'[00:02.00]测试'}}}),
@@ -304,27 +304,20 @@ test('Public media only uses the provider CDN',()=>{
  assert.equal(cdn('http://m1.music.126.net/x'),'https://m1.music.126.net/x');
  assert.equal(cdn('https://example.com/x'),'');assert.equal(cdn('ftp://a.music.126.net/a'),'');
 });
-test('Browser • tickets are single-use, no preview, no audio in state, quits invalidate access',async t=>{
- const s=service(api,cfg,()=>{});
- await new Promise(resolve=>s.server.listen(0,'127.0.0.1',resolve));t.after(()=>s.close());
- async function post(op,data={},key=''){
-  const res=await fetch('http://127.0.0.1:'+s.server.address().port+'/api',{method:'POST',body:JSON.stringify({op,...data}),headers:{Origin:cfg.url,'Content-Type':'application/json',Authorization:'Bearer '+key}});
-  return res.json();
- }
- await s.game({op:'join',user:'a',name:'test'});
- const ticket=(await s.game({op:'ticket',user:'a'})).link.split('#')[1];
- const {key}=await post('open',{ticket});
- assert.ok(key);assert.match((await post('open',{ticket})).error,/过期/);
- await post('add',{id:3},key);
- const state=await post('state',{},key);assert.equal(state.track.id,'3');assert.ok(!JSON.stringify(state).includes('126.net'));
- assert.match((await post('stream',{serial:state.serial},key)).error,/会员/);
- await s.game({op:'quit',user:'a'});
- assert.match((await post('state',{},key)).error,/结束/);
+test('Only connected game players may request a full stream',async t=>{
+  const s=service(api,cfg,()=>{});t.after(()=>s.close());
+  assert.equal(s.server,undefined);
+  const req=(op,args={})=>s.game({op:'native',user:'a',payload:{op,...args}});
+  await s.game({op:'join',user:'a',name:'test'});
+  await req('add',{id:3});
+  const state=await req('state');assert.equal(state.track.id,'3');assert.ok(!JSON.stringify(state).includes('126.net'));
+  await assert.rejects(req('stream',{serial:state.serial}),/会员/);
+  await s.game({op:'quit',user:'a'});await assert.rejects(req('state'),/进入游戏/);
 });
 
 test('Master uses the exact level, accepts large FLAC and reports the returned level separately',async t=>{
  const app=service({...api,song_url_v1:async({id,level,crypto})=>{
-   assert.equal(level,'jymaster');assert.equal(crypto,'eapi');
+   assert.equal(level,'jymaster');assert.equal(crypto,'weapi');
    return {body:{data:[{id,code:'200',url:'https://m1.music.126.net/music.flac',level:'hires',size:207000000}]}};
  }},cfg,()=>{});
  t.after(()=>app.close());
@@ -387,4 +380,61 @@ test('Account feeds, likes, subscriptions and master streams use only the active
  const media=await req('solo',{level:'jymaster',id:'827'});
  assert.equal(media.level,'jymaster');assert.equal(media.br,5400000);
  await req('logout');await assert.rejects(req('likeSong',{id:'827'}),/扫码/);
+});
+test('Rank quotas count the current song, persist over reconnects and reset by local date',async t=>{
+  const usageFile=path.join(accountsDirectory(t),'usage.json');
+  let day=new Date(2026,0,1);
+  const {ledger}=require('../bridge/ranks.cjs');
+  const r=new Radio(api,{...cfg,perPlayer:3,cooldown:0},()=>{});
+  r.ledger=ledger(usageFile,()=>day);
+  for(const id of ['a','b','c','d'])r.join(id,id,id==='d');
+  const [a,b,c,d]=r.players.values();b.rank='plus';c.rank='guest';
+  for(const id of ['1','2','3'])await r.add(a,id);
+  await assert.rejects(r.add(a,'4'),/上限/);
+  await r.add(b,'4',true);assert.equal(r.queue[0].id,'4');
+  assert.equal(ledger(usageFile,()=>day).remaining({...b}),0);
+  await assert.rejects(r.add(b,'5',true),/次数/);
+  await r.add(c,'6');assert.throws(()=>r.action(c,'skip','1'),/仅可/);
+  assert.throws(()=>r.action(b,'move','2',1),/管理员/);
+  r.action(d,'move','6',1);assert.equal(r.queue[0].id,'6');
+  r.action(d,'remove','6');assert.equal(r.queue[0].id,'4');
+  day=new Date(2026,0,2);assert.equal(r.ledger.remaining(b),1);
+});
+test('Only shared active playback appears in listeners',async t=>{
+  const app=service(api,cfg,()=>{});t.after(()=>app.close());
+  await app.game({op:'join',user:'a',name:'tester'});
+  const req=(op,args={})=>app.game({op:'native',user:'a',payload:{op,...args}});
+  await req('add',{id:'1'});
+  assert.equal((await req('state',{playing:true})).listeners[0].name,'tester');
+  assert.equal((await req('state',{playing:false})).listeners.length,0);
+  await assert.rejects(req('move',{admin:true,id:'1',position:1}),/管理员/);
+  assert.equal(describe({avatarUrl:'https://p1.music.126.net/img.jpg'}).avatar,'https://p1.music.126.net/img.jpg');
+});
+test('Playlist play-all spans more than one page and rotation yields to live requests',async t=>{
+ const ids=Array.from({length:45},(_,i)=>({id:i+1}));
+ const app=service({...api,toplist:async()=>({body:{list:[{id:601,name:'test'}]}}),
+   playlist_detail:async()=>({body:{playlist:{trackIds:ids}}})},{...cfg,cooldown:0},()=>{});
+ t.after(()=>app.close());
+ await app.game({op:'join',user:'a',name:'test'});
+ const req=(op,payload={},admin=false)=>app.game({user:'a',op:'native',admin,payload:{op,...payload}});
+ await req('explore',{kind:'ranks'});
+ assert.equal((await req('playlistIds',{id:'601'})).ids[44],'45');
+ await assert.rejects(req('rotation',{id:'601',kind:'sequence'}),/管理员/);
+ await req('rotation',{id:'601',kind:'sequence'},true);
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(app.radio.current.id,'1');
+ await req('add',{id:'40'});
+ app.radio.next();assert.equal(app.radio.current.id,'40');
+ app.radio.next();await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(app.radio.current.id,'2');
+ await req('clear',{},true);app.radio.tick();assert.equal(app.radio.current,null);
+});
+test('An asynchronous rotation lookup cannot preempt or replace a request',async()=>{
+ let release;
+ const radio=new Radio({...api,song_detail:({ids})=>ids==='8'?new Promise(r=>release=()=>r(api.song_detail({ids}))):api.song_detail({ids})},cfg,()=>{});
+ radio.join('a','a',true);
+ const p=radio.player('a');
+ radio.rotate(p,['8'],'shuffle','test');await radio.add(p,'3');release();
+ await new Promise(r=>setImmediate(r));
+ assert.equal(radio.current.id,'3');assert.equal(radio.queue.length,0);
 });

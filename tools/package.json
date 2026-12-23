@@ -1,1 +1,7 @@
-{"name":"echo-tools","private":true,"dependencies":{"mineflayer":"^4.32.0","playwright-core":"^1.66.1"}}
+{
+  "name": "echo-tools",
+  "private": true,
+  "dependencies": {
+    "mineflayer": "^4.32.0"
+  }
+}

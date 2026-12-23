@@ -122,10 +122,38 @@ async function build(v){
  const cp=[...(modernGame?['client.jar','modules.jar']:['named.jar','api.jar']),work+'/jlayer.jar',work+'/flac.jar',work+'/aac.jar',matrix+'/annotations.jar',...jars].join(path.delimiter);
  const sources=[];
  for(const sub of ['generated','classes','resources'])fs.mkdirSync(dir+'/'+sub,{recursive:true});
+ for(const cls of fs.readdirSync(dir+'/classes',{recursive:true}).filter(s=>s.endsWith('.class')))fs.unlinkSync(path.join(dir,'classes',cls));
  for(const name of files){
+  if(k===219&&name==='WorldLyrics.java')continue;
   if(name==='Wire.java'&&k<205)continue;
   const raw=fs.readFileSync(src+'/'+name,'utf8').replace(/\r\n/g,'\n');
   let out=name.match(/^(PlayerScreen|EchoClient|Surface|Wire)\./)?(modernGame?modern(raw,k):named(raw,k)):raw;
+  if(name==='EchoClient.java'&&k===219)out=out.replace(/^.*WorldRenderEvents.*$/m,'');
+  if(name==='EchoClient.java'&&k>=220)out=out.replace('v1.WorldRenderEvents.AFTER_ENTITIES',modernGame?'v1.level.LevelRenderEvents.COLLECT_SUBMITS':'v1.world.WorldRenderEvents.AFTER_ENTITIES');
+  if(name==='WorldLyrics.java'){
+    if(k<194)out=out.replace('TextRenderer.TextLayerType.NORMAL','false');
+    if(k<193)out=out.replaceAll('RotationAxis','Vec3f').replaceAll('rotationDegrees','getDegreesQuaternion');
+    if(k<180)out=out.replace('getPositionMatrix()', 'getModel()');
+    if(k>=220)out=out.replaceAll('c.camera()', 'mc.gameRenderer.getCamera()').replace('getPos()', 'getCameraPos()');
+    if(k>=220&&!modernGame)out=out.replace('v1.WorldRenderContext','v1.world.WorldRenderContext').replace('c.matrixStack()','c.matrices()');
+    if(modernGame)out=out.replace('v1.WorldRenderContext','v1.level.'+(k>=264?'LevelSubmitContext':'LevelRenderContext'))
+      .replace('draw(WorldRenderContext','draw('+(k>=264?'LevelSubmitContext':'LevelRenderContext'))
+      .replaceAll('MinecraftClient','Minecraft').replace('mc.options.hudHidden',k>=262?'mc.gui.hud.isHidden()':'mc.options.hideGui')
+      .replace('net.minecraft.client.font.TextRenderer','net.minecraft.client.gui.Font')
+      .replace('net.minecraft.client.util.math.MatrixStack','com.mojang.blaze3d.vertex.PoseStack')
+      .replace('net.minecraft.util.math.RotationAxis','com.mojang.math.Axis')
+      .replace('||c.consumers()==null','').replace('MatrixStack pose=c.matrixStack()', 'PoseStack pose=c.poseStack()')
+      .replace('pose.push()','pose.pushPose()').replace('pose.pop()', 'pose.popPose()')
+      .replaceAll('pose.multiply(RotationAxis.POSITIVE_', 'pose.mulPose(Axis.').replaceAll('.rotationDegrees(', 'P.rotationDegrees(')
+      .replace('mc.gameRenderer.getCamera().getYaw()', 'mc.player.getYRot()')
+      .replace('mc.player.getY()-mc.gameRenderer.getCamera().getCameraPos().y','-mc.player.getEyeHeight()')
+      .replace('mc.textRenderer.getWidth(line)','mc.font.width(line)')
+      .replace(/mc\.textRenderer\.draw.*;/,'c.submitNodeCollector().order(0).submitText(pose,-w*.5f,0,net.minecraft.network.chat.Component.literal(line).getVisualOrderText(),true,Font.DisplayMode.NORMAL,15728880,0xffedfffa,0,0);');
+  }
+  if(name==='EchoClient.java'&&modernGame)out=out.replace('getHandle()','handle()').replace('getMainHandStack()', 'getMainHandItem()').replaceAll('net.minecraft.item.', 'net.minecraft.world.item.').replaceAll('currentScreenHandler','containerMenu').replaceAll('net.minecraft.screen.GenericContainerScreenHandler','net.minecraft.world.inventory.ChestMenu').replace('chest.getRows()', 'chest.getRowCount()').replace('getStack()','getItem()').replace('model.t("disconnected")),true);','model.t("disconnected")));');
+  if(name==='WorldLyrics.java'&&k>=263)out=out.replaceAll('pose.mulPose(','pose.rotate(');
+  if(name==='Deck.java'&&k===219)out=out.replace(/        choice\("world".*/, '        text(t("unavailable"),640,248,344,14,sub);');
+  if(name==='PlayerScreen.java'&&modernGame)out=out.replace('getHandle()', 'handle()');
   const f='generated/'+name;fs.writeFileSync(dir+'/'+f,out);sources.push(f);
  }
  let descriptor=JSON.parse(fs.readFileSync(assets+'/fabric.mod.json','utf8'));
@@ -139,7 +167,7 @@ async function build(v){
   await command(dir,'java',['-XX:ActiveProcessorCount=3','-Xmx420m','-cp',remap,'net.fabricmc.tinyremapper.Main','classes','prod.jar','map.tiny','named','intermediary','named.jar','api.jar','--ignoreConflicts']);
   fs.copyFileSync(dir+'/prod.jar',dest);
  }else await command(dir,'jar',['cfM',dest,'-C','classes','.']);
- await command(dir,'jar',['uf',dest,'-C','resources','.','-C',work+'/audio','javazoom','-C',work+'/audio','org/jflac','-C',work+'/audio','net/sourceforge/jaad',...['Apache-2.0.txt','assets','LGPL-2.0.txt','THIRD-PARTY.txt'].flatMap(p=>['-C',assets,p])]);
+ await command(dir,'jar',['uf',dest,'-C','resources','.','-C',assets,'echo','-C',work+'/audio','javazoom','-C',work+'/audio','org/jflac','-C',work+'/audio','net/sourceforge/jaad',...['Apache-2.0.txt','assets','LGPL-2.0.txt','THIRD-PARTY.txt'].flatMap(p=>['-C',assets,p])]);
  return meta;
 }
 fs.mkdirSync(release,{recursive:true});

@@ -18,15 +18,10 @@ import org.lwjgl.glfw.GLFW;
 
 public final class EchoClient implements ClientModInitializer {
     private PlayerModel model;
-    private Art art;
+    private Deck art;
     private final Surface hud=new Surface("lyrics");
-    private final Surface island=new Surface("island");
     private int direction=-1;
     private float origin;
-    private long islandChange,islandFrame;
-    private int islandSerial;
-    private boolean islandPaused;
-    private double expansion;
     private final Surface menu=new Surface("player");
     private final ByteArrayOutputStream chunks=new ByteArrayOutputStream();
     private KeyBinding key,mini;
@@ -40,14 +35,16 @@ public final class EchoClient implements ClientModInitializer {
         mini=KeyBindingHelper.registerKeyBinding(new KeyBinding("key.echomusic.mini",GLFW.GLFW_KEY_F9,category));
         ClientPlayConnectionEvents.JOIN.register((handler,sender,mc)->{
             chunks.reset();retry=0;
-            model=new PlayerModel(this::send,mc::execute);art=new Art(model);
+            model=new PlayerModel(this::send,mc::execute);
             if(mc.player!=null)model.loadSettings(FabricLoader.getInstance().getConfigDir().resolve("echomusic").resolve(mc.player.getUuid()+".json"));
+            art=new Deck(model);
         });
         ClientPlayConnectionEvents.DISCONNECT.register((handler,mc)->{
             if(model!=null){model.connected=false;model.audio.stop();}
-            model=null;art=null;chunks.reset();hud.release();island.release();menu.release();direction=-1;
+            model=null;art=null;chunks.reset();hud.release();menu.release();direction=-1;
         });
         ClientTickEvents.END_CLIENT_TICK.register(this::tick);
+        net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents.AFTER_ENTITIES.register(c->WorldLyrics.draw(c,model));
         HudRenderCallback.EVENT.register((ctx,tick)->drawHud(ctx));
     }
     private void send(JsonObject d){
@@ -69,7 +66,7 @@ public final class EchoClient implements ClientModInitializer {
         while(mini.wasPressed())if(model.connected)open(model.track==null?"home":"mini");
         while(key.wasPressed()){
             if(model.connected)open("home");
-            else mc.player.sendMessage(Text.literal("回声 · 当前服务器未连接 EchoMusic"),true);
+            else mc.player.sendMessage(Text.literal(model.t("disconnected")),true);
         }
     }
     private void receive(byte[] bytes){
@@ -85,48 +82,36 @@ public final class EchoClient implements ClientModInitializer {
             else if(op.equals("searchBox")){open("search");model.searchType(false);model.editQuery(msg.get("value").getAsString());if(!model.query.trim().isEmpty())model.search();}
             else if(op.equals("lyrics"))model.lyrics(msg.get("value").getAsString());
             else model.response(msg);
-        }catch(RuntimeException invalid){model.notice("同步信息不完整，请重试");}
+        }catch(RuntimeException invalid){model.notice(model.t("invalid"));}
     }
     private void open(String page){
         MinecraftClient mc=MinecraftClient.getInstance();
         if(!(mc.currentScreen instanceof PlayerScreen))mc.setScreen(new PlayerScreen(model,art,menu));
         model.page(page);
     }
-    private void drawIsland(DrawContext ctx,int sw,double zoom){
-        long now=PlayerModel.now();
-        boolean paused=model.audio.paused||model.muted;
-        if(islandSerial!=model.coverVersion||paused!=islandPaused){
-            islandChange=now;islandSerial=model.coverVersion;islandPaused=paused;
-        }
-        long age=now-islandChange;
-        int mode=model.prefs.island;
-        if(paused&&age>=10000&&mode!=3)return;
-        boolean open=mode==3||mode==1&&age<4200;
-        double dt=Math.max(0,Math.min(70,now-islandFrame));
-        expansion=model.prefs.motion==0||islandFrame==0?(open?1:0):
-            expansion+((open?1:0)-expansion)*(1-Math.exp(-dt*(open?model.prefs.expandSpeed:model.prefs.collapseSpeed)/9000d));
-        islandFrame=now;
-        int w=(int)Math.min(sw-12,Math.max(155,490/zoom)),h=(int)Math.round(w*108d/490);
-        double opacity=paused&&mode!=3&&model.prefs.motion!=0?Settings.unit((10000-age)/300d):1;
-        int key=31*model.dirty+model.index();
-        island.prepare(w,h,key,model.prefs.motion==0?250:Math.abs((open?1:0)-expansion)>.003?15:42,
-            im->art.island(im,expansion));
-        if(model.prefs.islandStyle==3&&model.prefs.motion!=0&&age<350){
-            double stretch=Math.sin(Math.PI*age/350)*.045;
-            w=(int)Math.round(w*(1+stretch));h=(int)Math.round(h*(1-stretch*.6));
-        }
-        island.paint(ctx,(sw-w)/2,4,w,h,opacity);
-    }
     private void drawHud(DrawContext ctx){
         MinecraftClient mc=MinecraftClient.getInstance();
-        if(model==null||model.track==null||mc.options.hudHidden||mc.currentScreen!=null)return;
+        if(model==null||!model.connected||mc.options.hudHidden||model.prefs.overlay==0||mc.player==null)return;
+        boolean island=model.prefs.overlay==1;
+        net.minecraft.item.ItemStack stack=mc.player.getMainHandStack();
+        int blocks=island&&stack.getItem() instanceof net.minecraft.item.BlockItem?stack.getCount():0;
+        int progress=-1;
+        if(island&&mc.player.currentScreenHandler instanceof net.minecraft.screen.GenericContainerScreenHandler){
+            net.minecraft.screen.GenericContainerScreenHandler chest=(net.minecraft.screen.GenericContainerScreenHandler)mc.player.currentScreenHandler;
+            int slots=chest.getRows()*9,empty=0;
+            for(int i=0;i<slots;i++)if(chest.getSlot(i).getStack().isEmpty())empty++;
+            if(empty<slots)progress=empty*100/slots;
+        }
+        if(mc.currentScreen!=null&&progress<0)return;
+        boolean module=island&&art.module();
+        if(!module&&blocks==0&&progress<0&&(model.track==null||model.audio.paused||model.muted))return;
         net.minecraft.client.util.Window win=mc.getWindow();
         int sw=win.getScaledWidth(),sh=win.getScaledHeight();
-        if(model.prefs.island!=0)drawIsland(ctx,sw,win.getScaleFactor());
-        if(model.lyrics==0)return;
-        int[] b=model.prefs.bounds(sw,sh,win.getScaleFactor());
-        int idx=model.index();
-        boolean moving=model.prefs.style==2||(idx>=0&&model.prefs.style==0&&art.shift(idx)>.001);
-        hud.draw(ctx,b[0],b[1],b[2],b[3],model.dirty+idx*31,moving?38:250,art::hud);
+        int w=Math.min(sw,(int)Math.round(640*model.prefs.scale*.01/win.getScaleFactor())),h=w/4;
+        int x=island?(sw-w)/2:(int)((sw-w)*model.prefs.x);
+        int y=island?4:(int)((sh-h-32)*model.prefs.y);
+        int percent=progress;
+        hud.draw(ctx,x,y,w,h,model.dirty+31*model.index()+blocks*1000+progress+(module?100000:0),model.prefs.style==2?40:250,
+            im->art.hud(im,false,blocks,percent,0));
     }
 }

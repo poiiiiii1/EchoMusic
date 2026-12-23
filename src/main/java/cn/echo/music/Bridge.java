@@ -12,7 +12,7 @@ import org.bukkit.Bukkit;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.Player;
 
-// The child owns web sessions. Minecraft sees only public track data and short-lived join links.
+// The child owns music sessions. Only the authenticated game channel can reach it.
 final class Bridge implements AutoCloseable {
     private final EchoMusic plugin;
     private final ExecutorService io=Executors.newSingleThreadExecutor(r->{
@@ -30,16 +30,13 @@ final class Bridge implements AutoCloseable {
     void start(){
         FileConfiguration c=plugin.getConfig();
         JsonObject options=new JsonObject();
-        options.addProperty("web",c.getBoolean("web.enabled",false));
-        options.addProperty("bind",c.getString("web.bind","127.0.0.1"));
-        options.addProperty("port",c.getInt("web.port",17863));
-        options.addProperty("url",c.getString("web.public-url","http://127.0.0.1:17863"));
         options.addProperty("maxQueue",limit(c.getInt("queue.max-songs",21),1,21));
         options.addProperty("perPlayer",limit(c.getInt("queue.per-player",3),1,21));
         options.addProperty("cooldown",limit(c.getInt("queue.cooldown-seconds",5),1,300));
         options.addProperty("maxMinutes",limit(c.getInt("queue.max-song-minutes",15),1,120));
         String node=c.getString("node","node");
         File root=plugin.getDataFolder();
+        options.addProperty("usageFile",new File(root,"daily-priority.json").getAbsolutePath());
         if(c.getBoolean("accounts.remember-login",true)){
             options.addProperty("accountsDirectory",root.toPath().resolve("accounts-v1").toAbsolutePath().normalize().toString());
         }
@@ -97,7 +94,7 @@ final class Bridge implements AutoCloseable {
             sync(()->{
                 if(closed)return;
                 ready=false;
-                plugin.getLogger().severe("听歌进程已退出。检查端口、Node 版本和 web.public-url 后执行 /music restart。");
+                plugin.getLogger().severe("听歌进程已退出。检查 Node 版本 后执行 /music restart。");
                 plugin.reset();
             });
         }
@@ -108,7 +105,7 @@ final class Bridge implements AutoCloseable {
             switch(data.get("event").getAsString()){
                 case "ready":
                     ready=true;
-                    plugin.getLogger().info("回声 Fabric 同步服务已就绪，网页服务 "+(plugin.getConfig().getBoolean("web.enabled",false)?"开启":"关闭"));
+                    plugin.getLogger().info("EchoMusic Fabric ready");
                     for(Player p:Bukkit.getOnlinePlayers()){
                         join(p);
                         if(plugin.clients.active(p))plugin.clients.event(p,"ready","");
@@ -143,6 +140,9 @@ final class Bridge implements AutoCloseable {
         d.addProperty("op",op);
         d.addProperty("user",p.getUniqueId().toString());
         d.addProperty("admin",p.hasPermission("echomusic.admin"));
+        for(String rank:new String[]{"dj","pro","plus","guest"}){
+            if(p.hasPermission("echomusic.rank."+rank)){d.addProperty("rank",rank);break;}
+        }
         return d;
     }
     void join(Player p){
@@ -170,11 +170,10 @@ final class Bridge implements AutoCloseable {
     void ask(Player p,String op,String arg,Consumer<JsonObject> cb){
         if(!ready){EchoMusic.tell(p,"听歌服务尚未就绪，请稍后重试");return;}
         JsonObject d=base(p,op);
-        if(op.equals("ticket"))d.addProperty("login","login".equals(arg));
-        else d.addProperty(op.equals("search")?"q":"id",arg);
+        d.addProperty(op.equals("search")?"q":"id",arg);
         send(d,res->{
             if(!p.isOnline()||Bukkit.getPlayer(p.getUniqueId())!=p)return;
-            if(res.has("error"))EchoMusic.tell(p,"§c"+res.get("error").getAsString());
+            if(res.has("error"))EchoMusic.tell(p,res.get("error").getAsString());
             else if(cb!=null)cb.accept(res);
             else if(res.has("message"))EchoMusic.tell(p,res.get("message").getAsString());
         });

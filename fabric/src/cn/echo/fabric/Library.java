@@ -30,7 +30,7 @@ final class Library {
     final Page<Playlist> mine=new Page<>(), search=new Page<>(), recommended=new Page<>();
     final Page<PlayerModel.Song> tracks=new Page<>();
     static final String[] FEEDS={"picks","ranks","daily","fm","liked","recent","radio","subscriptions"};
-    static final String[] LABELS={"精选歌单","排行榜","每日推荐","私人 FM","我喜欢","听歌记录","热门播客","订阅播客"};
+
     int feed;
     boolean extended;
     final Page<Playlist> collections=new Page<>();

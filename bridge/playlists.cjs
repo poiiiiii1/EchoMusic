@@ -135,6 +135,20 @@ function playlists(api,radio) {
         default:fail('未知的发现栏目');
       }
     }
+    if(op==='playlistIds'||op==='rotation'){
+      if(op==='rotation'&&!player.admin)fail('仅管理员可设置自动播放');
+      if(op==='rotation'&&kind==='off'){radio.rotate(player,[],kind,'');return {message:'自动播放已关闭'}}
+      const entry=session.playlistAccess?.get(String(id));
+      if(!entry||op==='rotation'&&entry.list.private)fail('请先打开可用的歌单');
+      radio.limit(player,op,800);
+      const b=await invoke('playlist_detail',{id,...(op==='playlistIds'&&entry.mine?account:{})});
+      const ids=(b.playlist?.trackIds||[]).map(x=>String(x.id)).filter(validId);
+      if(!ids.length||ids.length>40000)fail('歌单为空或超出限制');
+      if(op==='playlistIds')return {ids};
+      if(Number(b.playlist.privacy)===10)fail('不能共享私密歌单');
+      radio.rotate(player,ids,kind,entry.list.name);
+      return {message:'已设置空队列歌单'};
+    }
     if(op==='playlistTracks'){
       const entry=session.playlistAccess?.get(String(id));
       if(!entry)fail('请先打开搜索结果或我的歌单');
@@ -194,6 +208,6 @@ function playlists(api,radio) {
   function cover(session,id) {
     return session.playlistAccess?.get(id)?.list.cover||session.stations?.get(id)?.cover;
   }
-  return {clear,handles:op=>playlistOps.has(op),request,cover};
+  return {clear,handles:op=>op==='playlistIds'||op==='rotation'||playlistOps.has(op),request,cover};
 }
 module.exports={playlists};

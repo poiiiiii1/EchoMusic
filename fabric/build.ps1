@@ -36,6 +36,7 @@ try {
  }
  $cp=@("named.jar","api.jar","jlayer.jar","flac.jar","aac.jar",$loader)+$libs
  if($Prepare){return}
+ Get-ChildItem -LiteralPath classes -Recurse -File -Filter "*.class" | Remove-Item
  & "$java\javac.exe" '-J-Duser.language=en' -proc:none --release 21 -encoding UTF-8 -cp ($cp -join ';') -d classes (Get-ChildItem "$src\src" -Recurse -Filter '*.java').FullName
  Assert-Ok
  if(Test-Path -LiteralPath "$build\prod.jar"){Remove-Item -LiteralPath "$build\prod.jar"}

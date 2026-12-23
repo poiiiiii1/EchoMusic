@@ -8,7 +8,7 @@ import org.bukkit.plugin.messaging.PluginMessageListener;
 
 final class ClientChannel implements PluginMessageListener {
     private static final String CHANNEL="echo:music";
-    private static final Set<String> OPS=new HashSet<>(Arrays.asList("hello","state","stream","solo","qr","check","member","remember","logout","cancel","add","remove","search","skip","pause",
+    private static final Set<String> OPS=new HashSet<>(Arrays.asList("move","clear","priority","rotation","playlistIds","hello","state","stream","solo","qr","check","member","remember","logout","cancel","add","remove","search","skip","pause",
         "explore","radioTracks","collect","uncollect","likeSong","unlikeSong","trending","playlistSearch","library","playlistTracks","suggest","comments","recommend","cover","coverImage"));
     private final Map<UUID,Counter> players=new HashMap<>();
     private final EchoMusic plugin;
@@ -61,6 +61,8 @@ final class ClientChannel implements PluginMessageListener {
                 if(enabled==null||!enabled.isBoolean())return;
                 d.addProperty("enabled",enabled.getAsBoolean());
             }
+            if(op.equals("state")&&raw.has("playing"))d.addProperty("playing",raw.get("playing").getAsBoolean());
+            if(op.equals("move"))d.addProperty("position",raw.get("position").getAsInt());
             if(op.equals("state"))d.addProperty("rev",raw.get("rev").getAsInt());
             if(op.equals("stream"))d.addProperty("serial",raw.get("serial").getAsInt());
             if((op.equals("stream")||op.equals("solo"))&&raw.has("br"))d.addProperty("br",raw.get("br").getAsInt());
@@ -68,7 +70,7 @@ final class ClientChannel implements PluginMessageListener {
             if((op.equals("stream")||op.equals("solo"))&&raw.has("level"))d.addProperty("level",raw.get("level").getAsString());
             if(raw.has("offset"))d.addProperty("offset",raw.get("offset").getAsInt());
             if(op.equals("comments")&&raw.has("sort"))d.addProperty("sort",raw.get("sort").getAsString());
-            if((op.equals("coverImage")||op.equals("explore")||op.equals("collect")||op.equals("uncollect"))&&raw.has("kind"))d.addProperty("kind",raw.get("kind").getAsString());
+            if((op.equals("rotation")||op.equals("coverImage")||op.equals("explore")||op.equals("collect")||op.equals("uncollect"))&&raw.has("kind"))d.addProperty("kind",raw.get("kind").getAsString());
             if(raw.has("id"))d.addProperty("id",raw.get("id").getAsString());
             int seq=raw.get("seq").getAsInt();
             plugin.bridge.nativeCall(p,d,r->{

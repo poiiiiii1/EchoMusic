@@ -1,34 +1,22 @@
 'use strict';
-const http=require('node:http');
-const fs=require('node:fs');
-const path=require('node:path');
-const {randomBytes}=require('node:crypto');
 const {createInterface}=require('node:readline');
 const {Radio,UserError,call,cdn,readLyrics,lyricsFor,clean,fail}=require('./music.cjs');
 const {membership}=require('./membership.cjs');
 const {playlists}=require('./playlists.cjs');
 const {artwork}=require('./artwork.cjs');
 const {accountStore,validCookie}=require('./accounts.cjs');
-const token=()=>randomBytes(32).toString('base64url');
 const message=e=>e instanceof UserError?e.message:'暂时无法完成操作，请稍后再试';
-const file=(name)=>fs.readFileSync(path.join(__dirname,'web',name));
 const qualities=new Set([128000,192000,320000]);
 const levels=new Set(['standard','higher','exhigh','lossless','hires','jyeffect','sky','vivid','dolby','jymaster']);
 const formats=new Set(['mp3','flac','wav','aac','m4a','mp4','ogg','opus','ec3','eac3','mha','mhm']);
 const mp3Rates=new Map([['standard',128000],['higher',192000],['exhigh',320000]]);
 function service(api,cfg,send) {
-  const origin=new URL(cfg.url).origin;
   const radio=new Radio(api,cfg,state=>send({event:'state',state}));
   const browse=playlists(api,radio);
   const images=artwork();
   const accounts=accountStore(cfg.accountsDirectory,reason=>send({event:'warning',reason}));
-  const tickets=new Map(), sessions=new Map(), playerSessions=new Map(), native=new Set();
-  const timer=setInterval(()=>{
-    radio.tick();
-    const now=Date.now();
-    for(const [key,t] of tickets) if(t.expires<now) tickets.delete(key);
-    for(const [key,s] of sessions) if(now-s.active>30*60000||now-s.created>12*3600000) sessions.delete(key);
-  },250);
+  const playerSessions=new Map(),native=new Set();
+  const timer=setInterval(()=>radio.tick(),250);
   function forget(s) {
     s.epoch++;s.cookie=null;s.qr=null;s.media=null;s.personal=null;s.member=null;s.saved=false;
     browse.clear(s);
@@ -37,7 +25,6 @@ function service(api,cfg,send) {
     const s=playerSessions.get(id);
     if(s){forget(s);playerSessions.delete(id)}
     native.delete(id);
-    for(const map of [sessions,tickets]) for(const [key,s] of map) if(s.id===id) map.delete(key);
   }
   async function confirmRemembered(s,p,cookie) {
     let body,expired=false;
@@ -66,18 +53,29 @@ function service(api,cfg,send) {
     if(cookie)confirmRemembered(s,p,cookie).catch(()=>{});
     return s;
   }
-  function state(s,rev) {
+  function state(s,rev,playing) {
+    const player=radio.player(s.id),now=Date.now();
+    if(playing===true){player.heard=now;player.heardAt=radio.serial;}
+    else if(playing===false)player.heard=0;
+    const listeners=[];
+    if(radio.current&&radio.paused===null)for(const p of radio.players.values()){
+      if(now-p.heard<5000&&p.heardAt===radio.serial)listeners.push({name:p.name,avatar:playerSessions.get(p.id)?.member?.avatar||''});
+    }
     const {rev:r,position,paused,serial}=radio.snapshot();
-    const status={logged:!!s.cookie,member:s.member||null,rememberLogin:s.remember,rememberEnabled:s.rememberEnabled,savedLogin:s.saved,
+    const status={listeners:listeners.slice(0,128),listenerCount:listeners.length,...require('./ranks.cjs').rights(player,cfg.perPlayer),
+      remaining:radio.ledger.remaining(player),rotation:radio.rotation?.kind||'off',rotationName:radio.rotation?.name||'',logged:!!s.cookie,member:s.member||null,rememberLogin:s.remember,rememberEnabled:s.rememberEnabled,savedLogin:s.saved,
       admin:radio.player(s.id).admin,me:s.id,position,paused,serial,rev:r,playback:1,library:1,qualityLevels:1,discover:2,artwork:1};
     return rev===r?status:{...radio.snapshot(),...status};
   }
   async function source(s,track,br,level,stillCurrent) {
     const epoch=s.epoch;
     const auth=s.cookie?{cookie:s.cookie}:{};
+    // Use the library's authenticated music.163.com playback RPC for master streams.
+    // Same account, one request per level. Never treat previews as tracks.
     const {body}=level&&!mp3Rates.has(level)?
-      await call(api,'song_url_v1',{id:track.id,level,crypto:'eapi',...(level==='sky'?{immerseType:'ste2'}:{}),...auth}):
+      await call(api,'song_url_v1',{id:track.id,level,crypto:level==='jymaster'?'weapi':'eapi',...(level==='sky'?{immerseType:'ste2'}:{}),...auth}):
       await call(api,'song_url',{id:track.id,br:mp3Rates.get(level)||br,...auth});
+    if(Number(body.code)===-460)fail('网易云暂时限制了本次请求（-460），请稍后再试');
     const item=body.data?.find(x=>String(x.id)===track.id);
     if(epoch!==s.epoch || !stillCurrent()) fail('播放状态已更新');
     if(!item || Number(item.code)!==200 || !cdn(item.url) || item.freeTrialInfo ||
@@ -190,8 +188,9 @@ function service(api,cfg,send) {
     fail('未知操作');
   }
   async function client(s,p,d) {
+    if(browse.handles(d.op))return browse.request(s,p,d);
     switch(d.op) {
-      case 'state':return state(s,d.rev);
+      case 'state':return state(s,d.rev,d.playing);
       case 'stream':return stream(s,d.serial,d.br,d.level);
       case 'remember':return setRemember(s,p,d.enabled);
       case 'member':
@@ -240,7 +239,8 @@ function service(api,cfg,send) {
   async function command(p,d) {
     switch(d.op) {
       case 'search':return {songs:await radio.search(p,d.q)};
-      case 'add':return {message:await radio.add(p,d.id)};
+      case 'priority':case 'add':return {message:await radio.add(p,d.id,d.op==='priority')};
+      case 'move':return {message:radio.action(p,'move',d.id,d.position)};
       case 'skip':case 'pause':case 'remove':case 'clear':return {message:radio.action(p,d.op,d.id)};
       default:fail('没有这个操作');
     }
@@ -249,12 +249,12 @@ function service(api,cfg,send) {
     switch(d.op) {
       case 'join':
         revoke(d.user);radio.join(d.user,d.name,d.admin);
-        radio.player(d.user).remember=d.remember===true;radio.update();return {};
+        radio.player(d.user).rank=d.rank;radio.player(d.user).remember=d.remember===true;radio.update();return {};
       case 'quit':revoke(d.user);radio.leave(d.user);radio.update();return {};
       case 'status':return {message:'Fabric 已连接 '+native.size+' 人 · '+radio.queue.length+' 首待播'};
       case 'native': {
         const p=radio.player(d.user);
-        p.admin=!!d.admin;
+        p.admin=!!d.admin;p.rank=d.rank;
         native.add(p.id);
         const s=connectedSession(p);
         if(d.payload.op==='solo')return personal(s,p,d.payload.id,d.payload.br,d.payload.level);
@@ -265,68 +265,15 @@ function service(api,cfg,send) {
           radio.limit(p,'cover',900);
           return radio.artwork(d.payload.id);
         }
-        if(browse.handles(d.payload.op))return browse.request(s,p,d.payload);
         return client(s,p,d.payload);
       }
-      case 'ticket': {
-        const p=radio.player(d.user);
-        radio.limit(p,'ticket',1500);
-        for(const [t,k] of tickets) if(k.id===d.user) tickets.delete(t);
-        const t=token();tickets.set(t,{id:p.id,expires:Date.now()+120000});
-        return {link:origin+'/#'+(d.login?'login/':'')+t};
-      }
     }
-    const p=radio.player(d.user);p.admin=!!d.admin;
+    const p=radio.player(d.user);p.admin=!!d.admin;p.rank=d.rank;
     return command(p,d);
   }
-  async function web(req,d) {
-    if(d.op==='open') {
-      const t=tickets.get(d.ticket);
-      if(!t||t.expires<Date.now()) fail('链接已过期。回到游戏输入 /music listen');
-      const p=radio.player(t.id);
-      tickets.delete(d.ticket);
-      for(const [key,session] of sessions)if(session.id===p.id)sessions.delete(key);
-      const key=token(),now=Date.now();
-      sessions.set(key,{id:p.id,created:now,active:now});
-      return {key,player:p.name};
-    }
-    const key=req.headers.authorization?.match(/^Bearer ([\w-]{43})$/)?.[1];
-    const s=sessions.get(key);
-    if(!s) fail('听歌连接已结束，请在游戏中输入 /music listen');
-    const p=radio.player(s.id);
-    s.active=Date.now();
-    return client(connectedSession(p),p,d);
-  }
-  const pages={'/':['text/html',file('index.html')],'/app.js':['text/javascript',file('app.js')],'/style.css':['text/css',file('style.css')],'/echo.svg':['image/svg+xml',file('echo.svg')]};
-  const server=http.createServer(async(req,res)=>{
-    res.setHeader('Cache-Control','no-store');
-    res.setHeader('Referrer-Policy','no-referrer');
-    res.setHeader('X-Content-Type-Options','nosniff');
-    res.setHeader('Content-Security-Policy',"default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; connect-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: https://*.music.126.net https://*.music.163.com; media-src https://*.music.126.net https://*.music.163.com");
-    if(req.method==='GET' && Object.hasOwn(pages,req.url)) {
-      const [type,content]=pages[req.url];
-      res.writeHead(200,{'Content-Type':type+'; charset=utf-8'});return res.end(content);
-    }
-    if(req.method!=='POST'||req.url!=='/api'||req.headers.origin!==origin||
-       req.headers['content-type']!=='application/json') {res.writeHead(403);return res.end()}
-    res.setHeader('Content-Type','application/json; charset=utf-8');
-    try {
-      const chunks=[];let len=0;
-      for await(const chunk of req) {
-        if((len+=chunk.length)>2048) {res.writeHead(413);return res.end()}
-        chunks.push(chunk);
-      }
-      const data=JSON.parse(Buffer.concat(chunks).toString());
-      const reply=await web(req,data);
-      res.end(JSON.stringify(reply));
-    } catch(e) {res.end(JSON.stringify({error:message(e)}))}
-  });
-  server.requestTimeout=15000;
-  server.maxConnections=256;
-  return {server,game,radio,close(){
+  return {game,radio,close(){
     clearInterval(timer);
     for(const id of playerSessions.keys())revoke(id);
-    sessions.clear();tickets.clear();server.close();server.closeAllConnections();
   }};
 }
 module.exports={service};
@@ -335,15 +282,9 @@ if(require.main===module) {
   for(const k of ['debug','log','info','warn','error','trace','dir']) console[k]=()=>{};
   const send=data=>process.stdout.write(JSON.stringify(data)+'\n');
   const cfg=JSON.parse(process.env.ECHOMUSIC_CONFIG);
-  const external=new URL(cfg.url);
-  if(external.pathname!=='/'||(!['127.0.0.1','localhost','[::1]'].includes(external.hostname)&&external.protocol!=='https:')) {
-    send({event:'fault',reason:'请配置独立域名的 HTTPS 地址或本地回环地址'});process.exit(1);
-  }
   const api=require('NeteaseCloudMusicApi');
   const app=service(api,cfg,send);
-  app.server.on('error',e=>{send({event:'fault',reason:e.code});process.exitCode=1;app.close();process.stdin.destroy()});
-  if(cfg.web)app.server.listen(cfg.port,cfg.bind,()=>send({event:'ready'}));
-  else send({event:'ready'});
+  send({event:'ready'});
   const lines=createInterface({input:process.stdin});
   lines.on('line',async line=>{
     let d;

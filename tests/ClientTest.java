@@ -25,41 +25,14 @@ public class ClientTest {
         m.prefs.lyricMix=1;
         check(m.paired(m.displayedLines().get(0)).isEmpty(),"translation only");
         m.prefs.lyricMix=2;
-        for(int mode:new int[]{1,2}){
-            double prior=0;
-            for(long t=0;t<=420;t++){
-                double blend=PageMotion.progress(t,mode);
-                check(blend>=prior&&blend<=1,"transition never reverses or overshoots");
-                prior=blend;
-            }
-            check(prior==1&&PageMotion.progress(0,mode)==0,"transition endpoints");
-        }
-        check(PageMotion.progress(0,0)==1,"disabled motion");
-        var snapshot=new BufferedImage(8,8,BufferedImage.TYPE_INT_ARGB);
-        PageMotion.capture(snapshot,1,g->{g.setColor(java.awt.Color.BLUE);g.fillRect(0,0,8,8);});
-        PageMotion.capture(snapshot,.25,g->{g.setColor(java.awt.Color.RED);g.fillRect(0,0,8,8);});
-        int mixed=snapshot.getRGB(2,2);
-        check(Math.abs((mixed&255)-191)<=1&&Math.abs(((mixed>>16)&255)-64)<=1,"rapid click uses visible mix");
-        PageMotion.capture(snapshot,0,g->{throw new AssertionError("zero blend must retain old frame");});
-        check(snapshot.getRGB(2,2)==mixed,"no flash on instant repeat");
-        var art=new Art(m);
-        var im=new BufferedImage(1440,891,BufferedImage.TYPE_INT_ARGB);
-        for(int zoom:new int[]{1,2,3}){
-            var mask=new BufferedImage(48*zoom,24*zoom,BufferedImage.TYPE_INT_ARGB);
-            Highlight.paint(mask,48,24,0x732275cc);
-            boolean partial=false;
-            for(int y=0;y<10*zoom;y++)for(int x=0;x<10*zoom;x++){
-                int opacity=mask.getRGB(x,y)>>>24;
-                if(opacity>0&&opacity<0x73)partial=true;
-            }
-            check(partial&&mask.getRGB(0,0)==0,"anti-aliased button at GUI scale "+zoom);
-        }
-        art.menu(im,0,0);ImageIO.write(im,"png",new File("build/fabric/menu.png"));
-        check(art.click(170,553)&&m.screen.equals("lyrics"),"selected song in playback bar opens lyrics");
-        m.page("search");m.results=List.of(m.track,m.track);
-        art.menu(im,0,0);
-        var first=art.hoverAt(340,232);var second=art.hoverAt(340,279);
-        check(first!=null&&second!=null&&!first.equals(second),"hover covers song rows without clicking the button");
+        check(Deck.spring(0,280,16)==0&&Deck.spring(220,280,16)>1,"spring overshoot");
+        var art=new Deck(m);
+        var im=new BufferedImage(1040,672,BufferedImage.TYPE_INT_ARGB);
+        m.prefs.sounds=false;
+        art.menu(im,0,0,true);ImageIO.write(im,"png",new File("build/fabric/menu.png"));
+        check(art.click(170,596)&&m.screen.equals("lyrics"),"open lyrics");
+        art.menu(im,0,0,true);art.wheel(1);
+        check(art.click(528,276),"select lyric");
         m.discovery=true;m.page("comments");
         int seq=m.comments.request;
         var batch=new JsonObject();batch.addProperty("op","comments");batch.addProperty("seq",seq);
@@ -71,21 +44,21 @@ public class ClientTest {
             row.addProperty("likes",100000-i);row.addProperty("time",1720022557000L);rows.add(row);
         }
         batch.add("comments",rows);m.response(batch);
-        m.scrollComments(3);art.menu(im,0,0);
+        m.scrollComments(3);art.menu(im,0,0,true);
         check(art.click(467,178)&&m.expandedComment==m.comments.rows.get(3),"open comment at scrolled position");
-        art.menu(im,0,0);m.scrollComments(999);art.menu(im,0,0);
+        art.menu(im,0,0,true);m.scrollComments(999);art.menu(im,0,0,true);
         check(m.detailScroll>0&&m.detailScroll==m.detailMax&&m.scroll==3,"long comment independent scrolling");
         ImageIO.write(im,"png",new File("build/fabric/long-comment.png"));
-        m.adjacentComment(1);art.menu(im,0,0);
+        m.adjacentComment(1);art.menu(im,0,0,true);
         check(m.expandedComment==m.comments.rows.get(4)&&m.detailScroll==0&&m.detailMax==0,"switch to short comment");
-        check(art.click(920,490)&&m.expandedComment==m.comments.rows.get(5),"adjacent comment button");
+        check(art.click(960,120)&&m.expandedComment==m.comments.rows.get(5),"adjacent comment button");
         m.back();check(m.expandedComment==null&&m.scroll==3,"return preserves list");
         m.commentSort(false);check(!m.hotComments&&m.scroll==0,"sort resets position");
         m.commentSort(true);check(m.comments.rows.size()==10&&m.scroll==3,"switching back restores loaded comments");
-        m.page("home");art.menu(im,0,0);
+        m.page("home");art.menu(im,0,0,true);
         var hud=new BufferedImage(930,189,BufferedImage.TYPE_INT_ARGB);
-        art.hud(hud);ImageIO.write(hud,"png",new File("build/fabric/lyrics.png"));
-        check(art.click(57,480)&&m.screen.equals("login")&&m.qrSeq>0,"login button");
+        m.prefs.overlay=2;art.hud(hud,false,0,-1,0);ImageIO.write(hud,"png",new File("build/fabric/lyrics.png"));
+        art.menu(im,0,0,true);check(art.click(64,508)&&m.screen.equals("login")&&m.qrSeq>0,"login button");
         m.response(JsonParser.parseString("{\"op\":\"check\",\"seq\":0,\"code\":803}").getAsJsonObject());
         state.addProperty("logged",true);state.addProperty("seq",3);
         state.add("member",JsonParser.parseString("{\"nick\":\"测试\",\"tier\":\"SVIP\"}"));
@@ -94,13 +67,13 @@ public class ClientTest {
         check(!m.audio.paused,"resume status");
         var logins=new ArrayList<JsonObject>();
         var profile=new PlayerModel(logins::add,Runnable::run);
-        profile.connected=true;profile.prefs.theme=7;
-        var profileArt=new Art(profile);
+        profile.connected=true;profile.prefs.sounds=false;
+        var profileArt=new Deck(profile);
         var status=state.deepCopy();status.addProperty("rememberLogin",true);
         status.addProperty("rememberEnabled",false);status.addProperty("savedLogin",false);status.addProperty("logged",false);
         status.addProperty("paused",true);status.addProperty("seq",0);profile.response(status);
-        profile.page("login");profileArt.menu(im,0,0);
-        check(profileArt.click(919,323)&&profile.rememberSeq>0,"remember before scan");
+        profile.page("login");profileArt.menu(im,0,0,true);
+        check(profileArt.click(876,228)&&profile.rememberSeq>0,"remember before scan");
         JsonObject toggle=logins.get(logins.size()-1);
         check(toggle.get("enabled").getAsBoolean()&&toggle.get("op").getAsString().equals("remember"),"opt-in packet");
         toggle.addProperty("rememberEnabled",true);toggle.addProperty("savedLogin",false);
@@ -108,17 +81,20 @@ public class ClientTest {
         profile.response(status);check(profile.rememberEnabled,"ignore stale state");
         status.addProperty("logged",true);status.addProperty("rememberEnabled",true);status.addProperty("savedLogin",true);
         status.addProperty("seq",profile.request+1);profile.response(status);
-        profileArt.menu(im,0,0);ImageIO.write(im,"png",new File("build/fabric/account34.png"));
-        check(profileArt.click(579,324)&&profile.rememberSeq>0,"remember after login");
+        profileArt.menu(im,0,0,true);ImageIO.write(im,"png",new File("build/fabric/account34.png"));
+        check(profileArt.click(876,228)&&profile.rememberSeq>0,"remember after login");
         toggle=logins.get(logins.size()-1);check(!toggle.get("enabled").getAsBoolean(),"opt-out packet");
         toggle.addProperty("rememberEnabled",false);toggle.addProperty("savedLogin",false);
         profile.response(toggle);check(profile.logged&&!profile.rememberEnabled&&!profile.savedLogin,"opt out keeps session");
         status.addProperty("rememberLogin",false);status.addProperty("rememberEnabled",false);status.addProperty("savedLogin",false);
-        status.addProperty("seq",profile.request+2);profile.response(status);profileArt.menu(im,0,0);
-        check(!profileArt.click(919,323),"unavailable when server disallows persistence");
-        for(int theme=0;theme<Settings.THEMES.length;theme++){
-            profile.prefs.theme=theme;profile.page("settings");profileArt.menu(im,0,0);
-            check(profileArt.hoverAt(923,128)!=null,"theme chooser "+theme);
+        status.addProperty("seq",profile.request+2);profile.response(status);profileArt.menu(im,0,0,true);
+        check(!profileArt.click(876,228),"unavailable when server disallows persistence");
+        for(int theme=0;theme<2;theme++){
+            profile.prefs.theme=theme;profile.prefs.language=theme;
+            for(String id:Deck.NAV){
+                profile.page(id);var page=new Deck(profile);
+                page.menu(im,0,0,true);ImageIO.write(im,"png",new File("build/fabric/"+id+theme+".png"));
+            }
         }
         var packets=new ArrayList<JsonObject>();
         var fallback=new PlayerModel(packets::add,Runnable::run);
@@ -181,28 +157,11 @@ public class ClientTest {
         check(shaped[24003]!=0&&shaped[24115]!=0,"stereo widening and delayed crossfeed");
         var player=new PlayerModel(msg->{},Runnable::run);
         player.response(state);player.prefs.direction=2;player.prefs.space=80;player.prefs.room=30;
-        var layout=new Art(player);
-        var capsule=new BufferedImage(490,108,BufferedImage.TYPE_INT_ARGB);
-        layout.island(capsule,1);ImageIO.write(capsule,"png",new File("build/fabric/island.png"));
-        player.page("studio");layout.menu(im,0,0);ImageIO.write(im,"png",new File("build/fabric/studio.png"));
         player.prefs.bearing=Math.PI/2;
         var stage=new SoundStage(48000);
         var pan=new byte[96000];for(int i=1;i<pan.length;i+=2)pan[i]=22;
         stage.process(pan,pan.length,2,player.prefs);
         check(pan[95999]>pan[95997],"fixed stage attenuates the far ear");
-        for(int style=0;style<5;style++){
-            player.prefs.islandStyle=style;
-            layout.island(capsule,0);layout.island(capsule,.42);layout.island(capsule,1);
-        }
-        player.page("appearance");layout.menu(im,0,0);layout.click(635,104);
-        check(player.prefs.layout==1,"SPlayer layout selector");
-        player.page("home");layout.menu(im,0,0);
-        check(layout.click(143,427)&&player.screen.equals("settings"),"SPlayer settings target");
-        layout.menu(im,0,0);check(layout.click(815,38)&&player.screen.equals("appearance"),"appearance entry");
-        for(int i=0;i<4;i++){layout.speed(i,999);layout.speed(i,20);}
-        check(player.prefs.pageSpeed==30&&player.prefs.expandSpeed==40,"independent speed ranges");
-        PageMotion.captureRoute(snapshot,.5,1,g->{g.setColor(java.awt.Color.GREEN);g.fillRect(0,0,8,8);});
-        check(snapshot.getRGB(6,2)==java.awt.Color.GREEN.getRGB()&&snapshot.getRGB(1,2)!=snapshot.getRGB(6,2),"interrupted slide retains both panes");
         var sound=new Audio();
         var frames=new AtomicInteger();var last=new AtomicInteger();
         sound.sync(1500,false);

@@ -107,7 +107,7 @@ final class Audio {
                 if(epoch==token&&duration>0&&target()+2500<duration)
                     throw new EOFException("Truncated stream");
             }catch(Exception e){
-                if(epoch==token)error=e instanceof LineUnavailableException?"音频设备不可用，请检查默认输出":e instanceof UnsupportedAudioFileException?"不支持此音频编码":e instanceof EOFException?"音源提前中断":signal.isEmpty()?"连接或解码失败":"音频读取中断";
+                if(epoch==token)error=e instanceof LineUnavailableException?Words.get("deviceError",settings.language):e instanceof UnsupportedAudioFileException?Words.get("codecError",settings.language):e instanceof EOFException?Words.get("truncated",settings.language):signal.isEmpty()?Words.get("decodeError",settings.language):Words.get("readError",settings.language);
             }finally{if(epoch==token){playing=false;source=null;}}
         });
     }
@@ -219,7 +219,7 @@ final class Audio {
             int rate=(int)format.getSampleRate();
             if((sampleBytes!=2&&sampleBytes!=3)||frameSize!=2*sampleBytes||rate<=0)throw new IOException("Unsupported PCM frame format");
             SoundStage dsp=new SoundStage(rate);
-            if(epoch==token)signal=codec+"  ·  "+rate+" Hz  /  "+sampleBytes*8+" bit";
+            if(epoch==token)signal=codec+"   "+rate+" Hz  /  "+sampleBytes*8+" bit";
             byte[] buf=new byte[Math.max(frameSize,rate/50*frameSize)];
             double cursor=0;
             boolean held=false;
@@ -331,7 +331,7 @@ final class Audio {
                     if(epoch!=token)return;
                     if(dsp==null){
                         dsp=new SoundStage(data.getSampleFrequency());
-                        signal="MP3  ·  "+data.getSampleFrequency()+" Hz  /  16 bit";
+                        signal="MP3   "+data.getSampleFrequency()+" Hz  /  16 bit";
                     }
                     if(data.getChannelCount()==2)dsp.process(pcm,n*2,2,settings);
                     level=(float)Math.min(1,Math.sqrt(power/n)/8192d);

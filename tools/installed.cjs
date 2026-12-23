@@ -5,7 +5,7 @@ let pack=false,online=false;
 bot.on('resourcePack',()=>{pack=true;bot.acceptResourcePack()});
 bot.on('message',m=>{
  const str=m.toString();
- if(str.includes('服务在线'))online=true;
+ if(str.includes('已连接')||str.includes('Connected'))online=true;
 });
 bot.on('kicked',()=>console.log('Disconnected'));
 const deadline=setTimeout(()=>process.exit(2),30000);

@@ -8,8 +8,10 @@ function Assert-Result { if($LASTEXITCODE -ne 0){throw "Command failed ($LASTEXI
 New-Item -ItemType Directory -Force build\classes,dist | Out-Null
 if(!(Test-Path 'bridge\node_modules\NeteaseCloudMusicApi')){ npm ci --prefix bridge --ignore-scripts --no-audit --no-fund; Assert-Result }
 $cp=(Get-ChildItem "$Server\libraries" -Recurse -File -Filter '*.jar' | Where-Object Name -Match 'paper-(mojang)?api|adventure-|bungeecord-chat|examination|gson-|guava|snakeyaml' | ForEach-Object FullName) -join ';'
+Get-ChildItem -LiteralPath build/classes -Recurse -File -Filter "*.class" | Remove-Item
 & $javac --release 11 -encoding UTF-8 -classpath $cp -proc:none -d build\classes (Get-ChildItem src\main\java -Filter *.java -Recurse).FullName
 Assert-Result
+Copy-Item fabric/resources/echo/ui.txt build/classes/ui.txt -Force
 Copy-Item src\main\resources\* build\classes\ -Force
 & $jar cfM build\classes\engine.zip -C bridge .
 Assert-Result

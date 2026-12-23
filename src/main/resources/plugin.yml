@@ -1,5 +1,5 @@
 name: EchoMusic
-version: 3.5.0
+version: 4.0.0
 main: cn.echo.music.EchoMusic
 api-version: '1.16'
 description: 回声 · 网易云音乐共享点歌台
@@ -15,3 +15,12 @@ permissions:
   echomusic.admin:
     default: op
     description: 管理队列，切歌和暂停
+
+  echomusic.rank.guest:
+    default: false
+  echomusic.rank.plus:
+    default: false
+  echomusic.rank.pro:
+    default: false
+  echomusic.rank.dj:
+    default: false

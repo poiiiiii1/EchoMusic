@@ -1,5 +1,5 @@
 'use strict';
-const {call,clean}=require('./music.cjs');
+const {call,clean,cdn}=require('./music.cjs');
 
 const active=(packageInfo,now)=>{
   if(!packageInfo||typeof packageInfo!=='object')return false;
@@ -20,7 +20,7 @@ function describe(profile,data,now=Date.now()) {
   else if(hasPackage('associator')||indicated('isVip')||vipType>0)tier='VIP';
   else if(hasPackage('musicPackage'))tier='音乐包';
   else if(vipType===0||data?.isVip===false||data?.associator?.expireTime!=null)tier='普通用户';
-  return {nick:clean(profile?.nickname,36)||'网易云用户',tier};
+  return {avatar:cdn(profile?.avatarUrl),nick:clean(profile?.nickname,36)||'网易云用户',tier};
 }
 
 async function membership(api,s,verifiedAccount) {

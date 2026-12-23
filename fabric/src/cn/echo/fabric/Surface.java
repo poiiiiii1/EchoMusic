@@ -15,10 +15,7 @@ final class Surface {
     private int key;
     Surface(String name){id=Identifier.of("echomusic",name);}
     void draw(DrawContext ctx,int left,int top,int w,int h,int stamp,int interval,Consumer<BufferedImage> render){
-        scaled(ctx,left,top,w,h,w,h,stamp,interval,render);
-    }
-    void scaled(DrawContext ctx,int left,int top,int w,int h,int baseW,int baseH,int stamp,int interval,Consumer<BufferedImage> render){
-        prepare(baseW,baseH,stamp,interval,render);
+        prepare(w,h,stamp,interval,render);
         paint(ctx,left,top,w,h,1);
     }
     void prepare(int baseW,int baseH,int stamp,int interval,Consumer<BufferedImage> render){
@@ -48,13 +45,9 @@ final class Surface {
         }
     }
     void paint(DrawContext ctx,int left,int top,int w,int h,double opacity){
-        region(ctx,left,top,w,h,opacity,0,1);
-    }
-    void region(DrawContext ctx,int left,int top,int w,int h,double opacity,double from,double to){
         if(canvas==null||opacity<=0||w<=0||h<=0)return;
         int tw=canvas.getWidth(),th=canvas.getHeight();
-        float u=(float)(tw*Settings.unit(from));
-        int pixels=Math.max(1,(int)Math.round(tw*Settings.unit(to)-u));
+        float u=0;int pixels=tw;
         float a=(float)Settings.unit(opacity);
         RenderSystem.setShaderColor(1,1,1,a);
         RenderSystem.enableBlend();RenderSystem.defaultBlendFunc();
@@ -62,7 +55,6 @@ final class Surface {
         RenderSystem.disableBlend();
         RenderSystem.setShaderColor(1,1,1,1);
     }
-    BufferedImage pixels(){return canvas;}
     void release(){
         if(texture!=null)MinecraftClient.getInstance().getTextureManager().destroyTexture(id);
         texture=null;canvas=null;
