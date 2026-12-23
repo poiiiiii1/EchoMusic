@@ -9,7 +9,7 @@
 
 ![Minecraft](https://img.shields.io/badge/Minecraft-Paper%20%2B%20Fabric-62B47A?style=flat-square)
 ![Client](https://img.shields.io/badge/Fabric-4.1.2-82B8FF?style=flat-square)
-![Server](https://img.shields.io/badge/Paper-4.1.1-F1B866?style=flat-square)
+![Server](https://img.shields.io/badge/Paper-4.1.3-F1B866?style=flat-square)
 
 [🚀 快速开始](#-快速开始) · [✨ 功能亮点](#-功能亮点) · [🎮 使用指南](#-使用指南) · [⌨️ 常用命令](#️-常用命令)
 
@@ -36,9 +36,9 @@
 
 ## 🚀 快速开始
 
-Fabric 客户端 4.1.2 搭配 Paper 插件 4.1.1 使用。音质选择由 Paper 插件请求音源，客户端负责解码。
+Fabric 客户端 4.1.2 搭配 Paper 插件 4.1.3 使用。音质选择由 Paper 插件请求音源，客户端负责解码。
 
-1. 服务端安装 Node.js 20 或更新版，将安装包里的 `server/plugins/EchoMusic-4.1.1.jar` 放入 Paper 的 `plugins`。移走旧版插件并重启。找不到 Node.js 时，可在 `plugins/EchoMusic/config.yml` 中配置 `node` 的完整路径。
+1. 服务端安装 Node.js 20 或更新版，将安装包里的 `server/plugins/EchoMusic-4.1.3.jar` 放入 Paper 的 `plugins`。移走旧版插件并重启。找不到 Node.js 时，可在 `plugins/EchoMusic/config.yml` 中配置 `node` 的完整路径。
 2. 客户端安装 Fabric API 和 `client` 目录中与游戏完整版本号一致的一个模组，移走旧模组并重启。参见随包版本清单。
 3. 进服按 F8 或输入 `/music`。F9 展开顶部控制台，Esc 返回。所有交互都在游戏内完成。服务端只通过游戏通道与玩家通信，旧配置中的 web 字段不再生效。网易云登录、搜索和播放仍需联网。
 4. 未安装模组时可使用原版物品菜单点歌、查队列、切歌和显示歌词。扫码登录、听歌和完整设置需要 Fabric 客户端。
@@ -132,3 +132,28 @@ AV3A 可选组件使用 [MOLAN-AV3A](https://github.com/baiji6/MOLAN-AV3A) 的 C
 感谢为音乐体验提供灵感与基础能力的开源项目。侧栏分组与玻璃视觉参考 [MuoniumPlayer](https://github.com/zihe114514/MuoniumPlayer)，EchoMusic 使用自己的 SVG 图标。
 
 播放器使用第三方 NeteaseCloudMusicApi。客户端含 JLayer 1.0.1、jFLAC 1.5.2 和 JAAD 0.9.4，许可证和对应源码在安装包 `licenses` 内。
+
+## ⚙️ 服务端分组与配置
+
+完整示例见 [config.yml](src/main/resources/config.yml)，每个选项均附中文说明。升级时请手动合并新增配置，插件会保留已有配置文件。
+
+- 在 `groups` 下为 guest、regular、plus、pro、dj、admin 或自定义组设置 `permission` 和 `priority`，通过权限插件分配节点。匹配多组时选择优先级最高的组。OP 或拥有 `echomusic.admin` 的玩家进入 admin。
+- 各组可配置 `max-songs`、`daily-priority`，并用 `actions` 控制搜索、浏览、点歌、插队、撤回、投票切歌、暂停、登录、耳机播放、评论和收藏。
+- `move`、`clear` 和 `rotation` 可授予可信分组进行队列排序、停止清空和自动播放。普通 remove/pause/skip 仍遵守歌曲归属和投票规则。
+- `queue` 控制全局队列容量、默认普通玩家上限、点歌冷却和最长歌曲时长。自定义 regular.max-songs 后，以分组设置为准。
+- `service` 控制每秒客户端请求上限及服务请求等待时间，`accounts` 控制记住登录与身份验证方式，`lyrics-default` 控制原版客户端默认歌词。
+- 管理员执行 `/music reload` 重新载入配置并重启听歌服务，会结束当前播放并清空队列，已保存的登录授权继续保留。修改权限节点后下一次请求即重新判断分组。
+
+自定义组示例，可追加到已有的 `groups` 下，其他未填写功能使用默认权限。
+
+```yaml
+  builder:
+    permission: 'echomusic.rank.builder'
+    priority: 25
+    max-songs: 5
+    daily-priority: 2
+    actions:
+      comments: false
+      solo: true
+      clear: false
+```

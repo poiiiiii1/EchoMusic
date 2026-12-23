@@ -45,7 +45,7 @@ final class ClientChannel implements PluginMessageListener {
         Counter c=players.computeIfAbsent(p.getUniqueId(),k->new Counter());
         long now=System.nanoTime()/1000000000L;
         if(c.second!=now){c.second=now;c.count=0;}
-        if(++c.count>12)return;
+        if(++c.count>Math.max(4,Math.min(120,plugin.getConfig().getInt("service.requests-per-second",12))))return;
         try {
             JsonObject raw=new JsonParser().parse(new String(bytes,StandardCharsets.UTF_8)).getAsJsonObject();
             String op=raw.get("op").getAsString();

@@ -136,7 +136,7 @@ function playlists(api,radio) {
       }
     }
     if(op==='playlistIds'||op==='rotation'){
-      if(op==='rotation'&&!player.admin)fail('仅管理员可设置自动播放');
+      if(op==='rotation'&&!radio.can(player,'rotation'))fail('仅管理员可设置自动播放');
       if(op==='rotation'&&kind==='off'){radio.rotate(player,[],kind,'');return {message:'自动播放已关闭'}}
       const entry=session.playlistAccess?.get(String(id));
       if(!entry||op==='rotation'&&entry.list.private)fail('请先打开可用的歌单');

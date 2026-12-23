@@ -71,7 +71,7 @@ class Radio {
     this.api=api; this.cfg=config; this.emit=emit; this.clock=clock;
     this.songs=new Map(); this.queue=[]; this.current=null; this.lines=[]; this.translated=[];
     this.players=new Map(); this.votes=new Set(); this.serial=0; this.rev=0;
-    this.ledger=require('./ranks.cjs').ledger(config.usageFile);
+    this.ledger=require('./ranks.cjs').ledger(config.usageFile,undefined,config.groups);
     this.rotation=null;this.fetching=false;this.retryAt=0;
     this.started=0; this.paused=null;
   }
@@ -134,7 +134,7 @@ class Radio {
     if(this.player(p.id)!==p) fail('连接已更新，请重试');
     if(this.current?.id===id || this.queue.some(t=>t.id===id)) fail('这首歌已经在播放或排队了');
     if(this.queue.length>=this.cfg.maxQueue) fail('队列已满，稍后再试');
-    const {capacity}=require('./ranks.cjs').rights(p,this.cfg.perPlayer);
+    const {capacity}=require('./ranks.cjs').rights(p,this.cfg.perPlayer,this.cfg.groups);
     const count=this.queue.filter(t=>t.owner===p.id).length+Number(this.current?.owner===p.id);
     if(!p.admin&&count>=capacity)fail('你点播的歌曲已达上限');
     if(priority&&this.queue.length)this.ledger.spend(p);
@@ -142,8 +142,9 @@ class Radio {
     if(!this.current) this.next(); else this.update();
     return '已点播「'+s.name+'」'+(this.current.id===id?'':' · 排在第 '+(priority?1:this.queue.length)+' 首');
   }
+  can(p,op){return p.permissions&&typeof p.permissions[op]==='boolean'?p.permissions[op]:!!p.admin}
   rotate(p,ids,kind,name) {
-    if(!p.admin||!['off','sequence','shuffle'].includes(kind))fail('需要管理员权限或有效的播放顺序');
+    if(!this.can(p,'rotation')||!['off','sequence','shuffle'].includes(kind))fail('需要管理员权限或有效的播放顺序');
     this.rotation=kind==='off'?null:{ids,kind,name,index:0,last:-1};
     this.retryAt=0;
     this.update();
@@ -180,13 +181,13 @@ class Radio {
   tick(){if(!this.current)this.fill();else if(this.current && this.paused===null && this.elapsed()>=this.current.ms) this.next()}
   action(p,op,id,position) {
     if(op==='move'){
-      if(!p.admin)fail('仅管理员可排序');
+      if(!this.can(p,'move'))fail('仅管理员或获授权的权限组可排序');
       const at=this.queue.findIndex(t=>t.id===String(id));
       if(at<0||!Number.isInteger(position)||position<1||position>this.queue.length)fail('队列位置无效');
       this.queue.splice(position-1,0,this.queue.splice(at,1)[0]);this.update();return '已调整顺序';
     }
-    if(p.rank==='guest'&&!p.admin)fail('当前等级仅可点歌');
-    if(op==='clear' && p.admin) {this.rotation=null;this.queue=[];this.next();return '已停止播放并清空队列'}
+    if(p.rank==='guest'&&!p.admin&&!this.cfg.groups?.[p.rank])fail('当前等级仅可点歌');
+    if(op==='clear' && this.can(p,'clear')) {this.rotation=null;this.queue=[];this.next();return '已停止播放并清空队列'}
     if(op==='remove') {
       const i=this.queue.findIndex(t=>t.id===String(id));
       if(i===-1) fail('这首歌已离开队列');

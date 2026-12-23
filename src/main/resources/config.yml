@@ -12,5 +12,156 @@ lyrics-default: 'off'
 queue:
   max-songs: 21
   per-player: 3
+  # 点歌冷却 0–300 秒，0 关闭。管理员免冷却。
   cooldown-seconds: 5
   max-song-minutes: 15
+
+# 修改后由管理员执行 /music reload。会重启听歌进程并清空当前播放与队列。
+# 已有 config.yml 不会被覆盖，可将以下新配置合并进去。
+service:
+  # Fabric 客户端每秒请求上限，4–120。建议保持 12，过低会影响资源加载。
+  requests-per-second: 12
+  # Paper 等待听歌进程回复的秒数，至少 1 秒。
+  request-timeout-seconds: 15
+
+# 分组基于 Bukkit 权限节点，可通过 LuckPerms 等权限插件分配。
+# 多组匹配时取 priority 最大的组，同值取文件中靠前的组。
+# echomusic.admin 固定匹配 admin，无节点匹配时使用 regular。
+# 所有玩家仍需 echomusic.use 基础权限。
+# max-songs 为本人正在播放与待播总数（1–21），管理员受全局容量限制。
+# daily-priority 为每日插队额度（0–10000），-1 表示不限。
+# actions 支持以下功能，true 开启，false 禁用。
+# search 搜索；browse 推荐及歌单；add 全服点歌；priority 插队；
+# remove 撤回自己的待播；skip 自己点播的切歌或投票；pause 自己点播的暂停；
+# login 扫码及记住登录；solo 耳机播放；comments 评论；favorites 收藏与喜欢；
+# move 队列排序；clear 停止并清空；rotation 无人点歌自动播放；restart 重启进程。
+# move/clear/rotation 是管理能力，请只授予可信分组。
+# 关闭 login 后仍允许退出账号和取消扫码。收听、状态及封面请求保持可用。
+# 未填写的 action 使用内置默认值。下面列出完整默认配置。
+groups:
+  guest:
+    permission: 'echomusic.rank.guest'
+    priority: 10
+    max-songs: 1
+    daily-priority: 0
+    actions:
+      search: true
+      browse: true
+      add: true
+      priority: false
+      remove: false
+      skip: false
+      pause: false
+      login: true
+      solo: true
+      comments: true
+      favorites: true
+      move: false
+      clear: false
+      rotation: false
+      restart: false
+  regular:
+    permission: ''
+    priority: 0
+    max-songs: 3
+    daily-priority: 0
+    actions:
+      search: true
+      browse: true
+      add: true
+      priority: true
+      remove: true
+      skip: true
+      pause: true
+      login: true
+      solo: true
+      comments: true
+      favorites: true
+      move: false
+      clear: false
+      rotation: false
+      restart: false
+  plus:
+    permission: 'echomusic.rank.plus'
+    priority: 20
+    max-songs: 4
+    daily-priority: 1
+    actions:
+      search: true
+      browse: true
+      add: true
+      priority: true
+      remove: true
+      skip: true
+      pause: true
+      login: true
+      solo: true
+      comments: true
+      favorites: true
+      move: false
+      clear: false
+      rotation: false
+      restart: false
+  pro:
+    permission: 'echomusic.rank.pro'
+    priority: 30
+    max-songs: 6
+    daily-priority: 2
+    actions:
+      search: true
+      browse: true
+      add: true
+      priority: true
+      remove: true
+      skip: true
+      pause: true
+      login: true
+      solo: true
+      comments: true
+      favorites: true
+      move: false
+      clear: false
+      rotation: false
+      restart: false
+  dj:
+    permission: 'echomusic.rank.dj'
+    priority: 40
+    max-songs: 8
+    daily-priority: 3
+    actions:
+      search: true
+      browse: true
+      add: true
+      priority: true
+      remove: true
+      skip: true
+      pause: true
+      login: true
+      solo: true
+      comments: true
+      favorites: true
+      move: false
+      clear: false
+      rotation: false
+      restart: false
+  admin:
+    permission: 'echomusic.admin'
+    priority: 100
+    max-songs: 21
+    daily-priority: -1
+    actions:
+      search: true
+      browse: true
+      add: true
+      priority: true
+      remove: true
+      skip: true
+      pause: true
+      login: true
+      solo: true
+      comments: true
+      favorites: true
+      move: true
+      clear: true
+      rotation: true
+      restart: true

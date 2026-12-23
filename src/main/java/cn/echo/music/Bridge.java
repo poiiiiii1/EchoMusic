@@ -32,8 +32,17 @@ final class Bridge implements AutoCloseable {
         JsonObject options=new JsonObject();
         options.addProperty("maxQueue",limit(c.getInt("queue.max-songs",21),1,21));
         options.addProperty("perPlayer",limit(c.getInt("queue.per-player",3),1,21));
-        options.addProperty("cooldown",limit(c.getInt("queue.cooldown-seconds",5),1,300));
+        options.addProperty("cooldown",limit(c.getInt("queue.cooldown-seconds",5),0,300));
         options.addProperty("maxMinutes",limit(c.getInt("queue.max-song-minutes",15),1,120));
+        JsonObject groups=new JsonObject();
+        org.bukkit.configuration.ConfigurationSection section=c.getConfigurationSection("groups");
+        if(section!=null)for(String key:section.getKeys(false)){
+            JsonObject group=new JsonObject();
+            group.addProperty("capacity",limit(c.getInt("groups."+key+".max-songs",3),1,21));
+            group.addProperty("daily",limit(c.getInt("groups."+key+".daily-priority",0),-1,10000));
+            groups.add(key,group);
+        }
+        options.add("groups",groups);
         String node=c.getString("node","node");
         File root=plugin.getDataFolder();
         options.addProperty("usageFile",new File(root,"daily-priority.json").getAbsolutePath());
@@ -130,7 +139,7 @@ final class Bridge implements AutoCloseable {
                 if(waiting!=null){
                     JsonObject err=new JsonObject();err.addProperty("error","请求超时，请稍后再试");waiting.accept(err);
                 }
-            },300L);
+            },Math.max(20L,plugin.getConfig().getLong("service.request-timeout-seconds",15)*20L));
         }
         String msg=d.toString();
         io.execute(()->{try{writer.write(msg);writer.newLine();writer.flush();}catch(IOException ignored){}});
@@ -140,9 +149,10 @@ final class Bridge implements AutoCloseable {
         d.addProperty("op",op);
         d.addProperty("user",p.getUniqueId().toString());
         d.addProperty("admin",p.hasPermission("echomusic.admin"));
-        for(String rank:new String[]{"dj","pro","plus","guest"}){
-            if(p.hasPermission("echomusic.rank."+rank)){d.addProperty("rank",rank);break;}
-        }
+        d.addProperty("rank",plugin.group(p));
+        JsonObject permissions=new JsonObject();
+        for(String action:EchoMusic.OPERATIONS)permissions.addProperty(action,plugin.allowed(p,action));
+        d.add("permissions",permissions);
         return d;
     }
     void join(Player p){

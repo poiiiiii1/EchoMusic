@@ -29,6 +29,39 @@ public final class EchoMusic extends JavaPlugin implements Listener {
     private long serial=-1,base,position;
     boolean paused;
     private static final List<String> COMMANDS=Arrays.asList("search","play","priority","queue","login","listen","lyrics","skip","pause","remove","status","help");
+    static final String[] OPERATIONS={"search","suggest","playlistSearch","trending","add","priority","remove","skip","pause",
+        "clear","move","rotation","qr","check","remember","solo","comments","explore","recommend","library","playlistTracks",
+        "playlistIds","radioTracks","collect","uncollect","likeSong","unlikeSong"};
+    String group(Player p){
+        if(p.hasPermission("echomusic.admin"))return "admin";
+        org.bukkit.configuration.ConfigurationSection groups=getConfig().getConfigurationSection("groups");
+        String selected="regular";int priority=Integer.MIN_VALUE;
+        if(groups!=null)for(String key:groups.getKeys(false)){
+            if(key.equals("admin")||key.equals("regular"))continue;
+            String node=getConfig().getString("groups."+key+".permission","echomusic.rank."+key);
+            int value=getConfig().getInt("groups."+key+".priority",0);
+            if(!node.isEmpty()&&p.hasPermission(node)&&value>priority){priority=value;selected=key;}
+        }
+        if(groups==null)for(String rank:new String[]{"dj","pro","plus","guest"})
+            if(p.hasPermission("echomusic.rank."+rank))return rank;
+        return selected;
+    }
+    boolean allowed(Player p,String op){
+        String action;
+        switch(op){
+            case "suggest":case "playlistSearch":case "trending":action="search";break;
+            case "check":case "remember":action="login";break;
+            case "qr":action="login";break;
+            case "explore":case "recommend":case "library":case "playlistTracks":case "playlistIds":case "radioTracks":action="browse";break;
+            case "collect":case "uncollect":case "likeSong":case "unlikeSong":action="favorites";break;
+            case "play":action="add";break;
+            default:action=op;
+        }
+        String group=group(p);
+        boolean fallback=!(group.equals("guest")&&Arrays.asList("priority","remove","skip","pause").contains(action));
+        if(Arrays.asList("clear","move","rotation","restart").contains(action))fallback=p.hasPermission("echomusic.admin");
+        return getConfig().getBoolean("groups."+group+".actions."+action,fallback);
+    }
     @Override public void onEnable(){
         saveDefaultConfig();
         menu=new Menu(this);
@@ -147,13 +180,18 @@ public final class EchoMusic extends JavaPlugin implements Listener {
             if(bridge.ready&&sender instanceof Player)bridge.ask((Player)sender,"status","",null);
             return true;
         }
-        if(op.equals("restart")&&sender.hasPermission("echomusic.admin")){
+        if(op.equals("reload")&&sender.hasPermission("echomusic.admin")&&(!(sender instanceof Player)||allowed((Player)sender,"restart"))){
+            reloadConfig();bridge.close();reset();bridge=new Bridge(this);bridge.start();
+            tell(sender,"配置已重新加载，听歌服务正在重启");return true;
+        }
+        if(op.equals("restart")&&sender.hasPermission("echomusic.admin")&&(!(sender instanceof Player)||allowed((Player)sender,"restart"))){
             bridge.close();reset();reloadConfig();bridge=new Bridge(this);bridge.start();
             tell(sender,t(sender,"restarted"));return true;
         }
         if(!(sender instanceof Player)){tell(sender,t(sender,"console"));return true;}
         Player p=(Player)sender;
         if(!p.hasPermission("echomusic.use")){tell(p,t(p,"denied"));return true;}
+        if(!allowed(p,op)){tell(p,t(p,"denied"));return true;}
         String arg=String.join(" ",Arrays.copyOfRange(args,Math.min(args.length,1),args.length)).trim();
         if(clients.active(p)){
             if(op.isEmpty()||op.equals("queue")){clients.event(p,"open",op.isEmpty()?"home":"queue");return true;}
@@ -176,7 +214,7 @@ public final class EchoMusic extends JavaPlugin implements Listener {
     }
     @Override public List<String> onTabComplete(CommandSender sender,Command cmd,String alias,String[] args){
         List<String> matches=new ArrayList<>();
-        if(args.length==1){matches.addAll(COMMANDS);if(sender.hasPermission("echomusic.admin")){matches.add("clear");matches.add("restart");}}
+        if(args.length==1){matches.addAll(COMMANDS);if(sender.hasPermission("echomusic.admin")){matches.add("clear");matches.add("restart");matches.add("reload");}}
         else if(args.length==2&&args[0].equalsIgnoreCase("lyrics"))matches.addAll(Arrays.asList("full","mini","off"));
         if(args.length>0)matches.removeIf(s->!s.startsWith(args[args.length-1].toLowerCase(Locale.ROOT)));
         return matches;

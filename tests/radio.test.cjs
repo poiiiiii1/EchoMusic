@@ -464,3 +464,26 @@ test('Retry only transient track lookups, never account actions or provider rest
  n=0;await assert.rejects(call({login_logout:once},'login_logout',{}));assert.equal(n,1);
  n=0;await assert.rejects(call({song_url_v1:async()=>{n++;throw {body:{code:-460}}}},'song_url_v1',{}));assert.equal(n,1);
 });
+
+test('Configured groups enforce quotas and only Paper can supply operation permissions',async t=>{
+ const {rights,ledger}=require('../bridge/ranks.cjs');
+ const groups={builder:{capacity:2,daily:1},unlimited:{capacity:5,daily:-1}};
+ assert.deepEqual(rights({rank:'builder'},3,groups),{rank:'builder',capacity:2,daily:1});
+ const usage=ledger(undefined,undefined,groups),player={id:'builder',rank:'builder'};
+ assert.equal(usage.remaining(player),1);usage.spend(player);assert.equal(usage.remaining(player),0);
+ assert.throws(()=>usage.spend(player),/次数/);
+ const free={id:'free',rank:'unlimited'};
+ usage.spend(free);assert.equal(usage.remaining(free),-1);
+ const app=service(api,{...cfg,cooldown:0,groups},()=>{});t.after(()=>app.close());
+ await app.game({user:'a',op:'join',name:'A',rank:'builder'});
+ await assert.rejects(app.game({user:'a',op:'native',rank:'builder',permissions:{add:false},
+   payload:{op:'add',id:'1',permissions:{add:true},admin:true}}),/权限组/);
+ await app.game({user:'a',op:'add',rank:'builder',permissions:{add:true},id:'1'});
+ await app.game({user:'a',op:'add',rank:'builder',permissions:{add:true},id:'2'});
+ await assert.rejects(app.game({user:'a',op:'add',rank:'builder',permissions:{add:true},id:'4'}),/上限/);
+ await assert.rejects(app.game({user:'a',op:'search',rank:'builder',permissions:{search:false},q:'test'}),/权限组/);
+ const r=app.radio,p=r.player('a');
+ p.permissions={clear:true,move:true};
+ assert.equal(r.action(p,'move','2',1),'已调整顺序');
+ assert.match(r.action(p,'clear','1'),/清空/);
+});

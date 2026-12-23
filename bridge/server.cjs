@@ -61,7 +61,7 @@ function service(api,cfg,send) {
       if(now-p.heard<5000&&p.heardAt===radio.serial)listeners.push({name:p.name,avatar:playerSessions.get(p.id)?.member?.avatar||''});
     }
     const {rev:r,position,paused,serial}=radio.snapshot();
-    const status={listeners:listeners.slice(0,128),listenerCount:listeners.length,...require('./ranks.cjs').rights(player,cfg.perPlayer),
+    const status={listeners:listeners.slice(0,128),listenerCount:listeners.length,...require('./ranks.cjs').rights(player,cfg.perPlayer,cfg.groups),
       remaining:radio.ledger.remaining(player),rotation:radio.rotation?.kind||'off',rotationName:radio.rotation?.name||'',logged:!!s.cookie,member:s.member||null,rememberLogin:s.remember,rememberEnabled:s.rememberEnabled,savedLogin:s.saved,
       admin:radio.player(s.id).admin,me:s.id,position,paused,serial,rev:r,playback:1,library:1,qualityLevels:1,discover:2,artwork:1};
     return rev===r?status:{...radio.snapshot(),...status};
@@ -243,6 +243,10 @@ function service(api,cfg,send) {
       default:fail('没有这个操作');
     }
   }
+  function authorize(p,op,permissions){
+    // Permissions are supplied only by the authenticated Paper envelope.
+    if(permissions&&permissions[op]===false)fail('当前权限组不允许此操作');
+  }
   async function game(d) {
     switch(d.op) {
       case 'join':
@@ -252,7 +256,8 @@ function service(api,cfg,send) {
       case 'status':return {message:'Fabric 已连接 '+native.size+' 人 · '+radio.queue.length+' 首待播'};
       case 'native': {
         const p=radio.player(d.user);
-        p.admin=!!d.admin;p.rank=d.rank;
+        p.admin=!!d.admin;p.rank=d.rank;p.permissions=d.permissions;
+        authorize(p,d.payload.op,d.permissions);
         native.add(p.id);
         const s=connectedSession(p);
         if(d.payload.op==='solo')return personal(s,p,d.payload.id,d.payload.br,d.payload.level);
@@ -266,7 +271,8 @@ function service(api,cfg,send) {
         return client(s,p,d.payload);
       }
     }
-    const p=radio.player(d.user);p.admin=!!d.admin;p.rank=d.rank;
+    const p=radio.player(d.user);p.admin=!!d.admin;p.rank=d.rank;p.permissions=d.permissions;
+    authorize(p,d.op,d.permissions);
     return command(p,d);
   }
   return {game,radio,close(){
