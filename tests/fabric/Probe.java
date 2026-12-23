@@ -141,10 +141,17 @@ public class Probe implements ClientModInitializer {
         }else if(step==17&&ticks>24){
             screenshot(mc,"song410");model.prefs.overlay=2;model.prefs.x=.5;model.prefs.y=.8;model.prefs.scale=120;mc.player.setPitch(0);next();
         }else if(step==18&&ticks>24){
-            screenshot(mc,"fixed410");model.prefs.overlay=1;model.prefs.islandStyle=2;next();
+            screenshot(mc,"fixed410");model.prefs.overlay=1;model.prefs.islandParts=31;next();
         }else if(step==19&&ticks>24){
             if(ticks<40)return;
-            screenshot(mc,"island410");model.track=null;model.prefs.overlay=2;
+            screenshot(mc,"island410");model.page("mini");mc.setScreen(new PlayerScreen(model,screen.deck,screen.surface));step=24;ticks=0;
+        }else if(step==24&&ticks>14){
+            screenshot(mc,"open412");screen.close();next();
+        }else if(step==25&&ticks==3){
+            check("folding="+screen.deck.folding()+" height="+screen.deck.pane.height);
+            screenshot(mc,"fold412");
+        }else if(step==25&&ticks>10){
+            screenshot(mc,"closed412");step=19;model.track=null;model.prefs.overlay=2;
             model.lines=java.util.List.of();model.translated=java.util.List.of();
             if(!new File("test-live-track").isFile()){step=15;ticks=0;return;}
             model.prefs.quality=0;

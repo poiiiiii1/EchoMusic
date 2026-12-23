@@ -52,11 +52,34 @@ public class ClientTest {
         for(int i=0;i<6;i++){
             check(view.click(686+(i%3)*120,220+(i/3)*38)&&ui.prefs.preset==i,"glass preset "+i);
         }
+        int mask=Settings.COVER;
         for(int i=0;i<5;i++){
-            check(view.click(675+70*i,484)&&ui.prefs.islandStyle==i,"island layout "+i);
+            mask^=1<<i;
+            check(view.click(675+70*i,484)&&ui.prefs.parts()==mask,"island layout "+i);
         }
         check(view.click(946,332)&&ui.prefs.overlay==3,"song card HUD");
         check(view.click(854,332)&&ui.prefs.overlay==2,"fixed HUD");
+        ui.page("playback");view.menu(im,0,0,true);
+        ui.prefs.bass=4;ui.prefs.treble=-2;ui.prefs.direction=2;ui.prefs.room=50;ui.prefs.space=15;
+        check(view.click(520,116)&&ui.prefs.bass==0&&ui.prefs.treble==0&&ui.prefs.direction==0&&ui.prefs.room==0&&ui.prefs.space==64&&ui.prefs.parts()==mask,"reset sound");
+        Settings legacy=new Settings();legacy.islandStyle=3;
+        check(legacy.parts()==Settings.VINYL,"legacy vinyl");
+        legacy.islandStyle=4;
+        check(legacy.parts()==(Settings.COVER|Settings.TIME),"legacy progress");
+        var combined=new BufferedImage(640,160,BufferedImage.TYPE_INT_ARGB);
+        m.cover=new BufferedImage(64,64,BufferedImage.TYPE_INT_ARGB);
+        var paint=m.cover.createGraphics();paint.setColor(java.awt.Color.MAGENTA);paint.fillRect(0,0,64,64);paint.dispose();
+        for(int bits=0;bits<32;bits++){
+            m.prefs.islandParts=bits;
+            art.hud(combined,false,0,-1,0);
+            if(m.prefs.has(Settings.COVER)&&m.prefs.has(Settings.VINYL)){
+                int start=art.pane.x;
+                check(combined.getRGB(start+52,56)==0xffff00ff,"combined cover");
+                for(int x=84;x<148;x++)check(combined.getRGB(start+x,56)!=0xffff00ff,"no second cover");
+                check(combined.getRGB(start+90,56)==combined.getRGB(start+154,56),"cover and disc gutter");
+            }
+        }
+        m.cover=null;m.prefs.islandParts=-1;
         ui.track=m.track;ui.lines=m.lines;ui.audio.sync(33800,true);ui.page("lyrics");
         var preview=new BufferedImage(1664,1075,BufferedImage.TYPE_INT_ARGB);
         new Deck(ui).menu(preview,0,0,true);

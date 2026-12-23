@@ -63,6 +63,7 @@ scan|用网易云音乐 App 扫码|Scan with NetEase Music
 volume|音乐音量|Music volume
 quality|音质|Quality
 reconnect|重连音源|Reconnect
+resetSound|还原默认|Reset effects
 space|空间音效|Spatial audio
 direction0|立体声|Stereo
 direction1|宽声场|Wide
@@ -224,7 +225,7 @@ islandSize|灵动岛大小|Island size
 normal|标准|Regular
 large|大号|Large
 larger|特大|Extra large
-islandStyle|灵动岛样式|Island layout
+islandStyle|灵动岛样式 · 可多选|Island components
 compact|简约|Compact
 coverStyle|封面|Artwork
 wordsStyle|逐字歌词|Karaoke

@@ -53,7 +53,15 @@ final class PlayerModel {
     private int hotSeq,mutationSeq;
     List<String> trending=Collections.emptyList();
     private List<Song> personalList=Collections.emptyList();
-    static class Listener {String name,avatar;}
+    static class Listener {
+        String name,avatar;
+        @Override public boolean equals(Object o){
+            if(!(o instanceof Listener))return false;
+            Listener other=(Listener)o;
+            return Objects.equals(name,other.name)&&Objects.equals(avatar,other.avatar);
+        }
+        @Override public int hashCode(){return Objects.hash(name,avatar);}
+    }
     List<Listener> listeners=Collections.emptyList();
     String avatar="",rank="regular",rotation="off",rotationName="";
     int capacity=3,remaining,listenerCount,listSeq;
@@ -594,9 +602,13 @@ final class PlayerModel {
                 if(seq<latestReply)return;
                 latestReply=seq;
                 if(d.has("listeners")){
-                    listeners=Arrays.asList(gson.fromJson(d.get("listeners"),Listener[].class));
-                    rank=str(d,"rank");remaining=d.get("remaining").getAsInt();capacity=d.get("capacity").getAsInt();
-                    rotation=str(d,"rotation");rotationName=str(d,"rotationName");listenerCount=d.get("listenerCount").getAsInt();dirty++;
+                    List<Listener> audience=Arrays.asList(gson.fromJson(d.get("listeners"),Listener[].class));
+                    String role=str(d,"rank"),mode=str(d,"rotation"),name=str(d,"rotationName");
+                    int left=d.get("remaining").getAsInt(),limit=d.get("capacity").getAsInt(),count=d.get("listenerCount").getAsInt();
+                    if(!listeners.equals(audience)||!rank.equals(role)||remaining!=left||capacity!=limit||
+                        !rotation.equals(mode)||!rotationName.equals(name)||listenerCount!=count)dirty++;
+                    listeners=audience;rank=role;remaining=left;capacity=limit;
+                    rotation=mode;rotationName=name;listenerCount=count;
                 }
                 int r=d.get("rev").getAsInt(),next=d.get("serial").getAsInt();
                 boolean switched=serial!=next,wasLogged=logged;

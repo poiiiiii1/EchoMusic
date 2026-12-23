@@ -70,9 +70,50 @@ final class Deck {
     private int dragX,dragW;
     boolean inputFocus;
     Deck(PlayerModel model){m=model;s=m.prefs;}
+    // Only dummy state on the loader worker. No live account, networking or GL calls.
+    static void warm(){
+        PlayerModel sample=new PlayerModel(ignored->{},Runnable::run);
+        sample.prefs.sounds=false;sample.prefs.reduced=true;
+        Deck deck=new Deck(sample);
+        BufferedImage canvas=new BufferedImage(W,H,BufferedImage.TYPE_INT_ARGB);
+        for(String name:new String[]{"home","settings","playback","lyrics"}){
+            sample.screen=name;
+            deck.menu(canvas,-1,-1,false);
+        }
+        deck.hud(new BufferedImage(640,160,BufferedImage.TYPE_INT_ARGB),true,0,-1,0);
+    }
+    private static final class Backdrop{
+        final BufferedImage image;
+        final Color tint;
+        Backdrop(int width,int height,int preset,boolean night){
+            PlayerModel sample=new PlayerModel(ignored->{},Runnable::run);
+            sample.prefs.preset=preset;sample.prefs.theme=night?1:0;
+            Deck d=new Deck(sample);
+            d.colors();tint=d.tint;
+            image=new BufferedImage(width,height,BufferedImage.TYPE_INT_ARGB);
+            d.g=d.begin(image,W,H);
+            d.g.setComposite(AlphaComposite.Src);
+            d.surface(0,0,W,H,22,tint);
+            d.g.setComposite(AlphaComposite.SrcOver);
+            d.sidebarBase();d.homeBase();d.barBase();
+            d.g.dispose();
+        }
+    }
+    private volatile Backdrop homeBackdrop;
+    private boolean cached;
+    Runnable homeCache(int width,int height){
+        int preset=s.preset;boolean night=s.dark();
+        return ()->homeBackdrop=new Backdrop(width,height,preset,night);
+    }
+    private void sidebarBase(){box(0,0,216,H,22,new Color(s.dark()?0x70101b2a:0x72eff6ff,true));}
+    private void homeBase(){
+        box(232,80,512,232,20,card);box(760,80,256,232,20,card);
+        box(232,328,784,216,20,card);
+    }
+    private void barBase(){box(232,560,784,96,16,card);}
     void enter(boolean gesture){
-        if(gesture)sound.arm();
-        pressed=null;start=PlayerModel.now();page="";inputFocus=m.screen.equals("search");lyric=-1;
+        folding=0;if(gesture)sound.arm();
+        pressed=null;touch=turn=gear=0;start=PlayerModel.now();page="";inputFocus=m.screen.equals("search");lyric=-1;
         sound.play(s,5);
     }
     String t(String key){return m.t(key);}
@@ -105,7 +146,7 @@ final class Deck {
         a.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING,RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
         return a;
     }
-    private void box(int x,int y,int w,int h,int r,Color c){g.setColor(c);if(w>0&&h>0)g.fill(new RoundRectangle2D.Float(x,y,w,h,2*r,2*r));}
+    private void box(int x,int y,int w,int h,int r,Color c){g.setColor(c);if(w>0&&h>0&&g.hitClip(x,y,w,h))g.fill(new RoundRectangle2D.Float(x,y,w,h,2*r,2*r));}
     private void text(String value,int x,int y,int max,int size,Color c){
         if(value==null||value.isEmpty()||max<=0||!g.hitClip(x,y-size,max,size*2))return;
         g.setFont(new Font(FONT,size>=16?Font.BOLD:Font.PLAIN,size));
@@ -171,7 +212,7 @@ final class Deck {
         if(run==null)return false;
         Hit target=new Hit(x,y,w,h,label,run);hits.add(target);
         if(pulse>0&&target.equals(pressed)&&h>=24)box(x,y,w,h,Math.min(12,h/2),new Color(255,255,255,(int)(pulse*55)));
-        boolean over=target.contains(mx,my);if(over)hint=label;return over;
+        boolean over=drag==null&&target.contains(mx,my);if(over)hint=label;return over;
     }
     private void button(String key,int x,int y,int w,boolean primary,Runnable run){
         boolean over=hit(x,y,w,32,"",run==null?null:()->{
@@ -225,7 +266,7 @@ final class Deck {
             if(u>=.5&&lit!=b){lit=b;mid=now;sound.play(s,b?3:6);}
             double k=Settings.unit((now-mid)/220.);
             Color a=lit?raised:accent,c=lit?accent:raised;
-            box(x,y,48,24,12,new Color((int)(a.getRed()*(1-k)+c.getRed()*k),(int)(a.getGreen()*(1-k)+c.getGreen()*k),(int)(a.getBlue()*(1-k)+c.getBlue()*k)));
+            box(x,y,48,24,12,new Color((int)(a.getRed()*(1-k)+c.getRed()*k),(int)(a.getGreen()*(1-k)+c.getGreen()*k),(int)(a.getBlue()*(1-k)+c.getBlue()*k),(int)(a.getAlpha()*(1-k)+c.getAlpha()*k)));
             int grow=(int)Math.round(16*.08*Math.min(1,Math.abs(u-spring(now-since-8,300,20))*14));
             if(s.reduced)grow=0;
             box(x+4+(int)Math.round(24*(b?u:1-u)),y+4,16+grow,16,8,lit?onAccent:sub);
@@ -269,25 +310,40 @@ final class Deck {
         }
         return false;
     }
+    private long scrollAt;
+    private double scrollStart,paintedPosition=-1;
+    private boolean manual;
+    private double cursor(long t){
+        if(lyric<0){
+            int index=Math.max(0,m.index());
+            return index-Karaoke.offset(m,index);
+        }
+        double remaining=s.reduced?0:1-Settings.unit((t-scrollAt)/220.);
+        return lyric+(scrollStart-lyric)*remaining*remaining*remaining;
+    }
     void wheel(int delta){
-        if(m.screen.equals("lyrics"))lyric=Math.max(0,Math.min(m.displayedLines().size()-1,(lyric<0?Math.max(0,m.index()):lyric)+delta));
+        if(m.screen.equals("lyrics")){
+            int count=m.displayedLines().size();
+            if(count==0)return;
+            long t=PlayerModel.now();
+            scrollStart=cursor(t);scrollAt=t;
+            lyric=Math.max(0,Math.min(count-1,(lyric<0?Math.max(0,m.index()):lyric)+delta));
+            return;
+        }
         else if(m.screen.equals("comments"))m.scrollComments(delta);
         else m.scroll=Math.max(0,Math.min(limit,m.scroll+delta));
         m.dirty++;
     }
-    private void panel(int index,Runnable render){
-        Graphics2D parent=g;g=(Graphics2D)g.create();
-        long age=now-start-(s.reduced?0:index*45);
-        if(!s.reduced&&age<500)g.translate(0,32*(1-spring(age,280,16)));
-        g.setComposite(AlphaComposite.SrcOver.derive((float)Settings.unit(age/120.)));
-        render.run();g.dispose();g=parent;
-    }
     private long touch;
     int frameKey(int px,int py,boolean mini){
         long time=PlayerModel.now();
-        long animation=Math.max(Math.max(start,turn),touch);
-        int hash=31*m.dirty+m.pageId().hashCode();
-        if(time-animation<(s.reduced?60:500)||drag!=null)return hash*31+(int)(time/16);
+        long animation=Math.max(mini?start:turn,touch);
+        int hash=31*m.dirty+m.pageId().hashCode()+(s.dark()?1:0);
+        if(m.screen.equals("lyrics")&&lyric>=0){
+            hash=31*hash+lyric+1;
+            if(!s.reduced&&time-scrollAt<220)return hash*31+(int)time;
+        }
+        if(time-animation<(s.reduced?60:500)||drag!=null)return hash*31+(int)time;
         if(!mini){
             int hovered=0;
             for(int i=hits.size()-1;i>=0;i--){
@@ -300,24 +356,43 @@ final class Deck {
             }
             hash=hash*31+hovered;
         }
-        if(m.track!=null)hash=hash*31+(int)(m.position()/(m.screen.equals("lyrics")?8:mini?250:1000));
+        if(m.track!=null)hash=hash*31+(int)(m.position()/(m.screen.equals("lyrics")&&(lyric<0||lyric==m.index())?8:mini?250:1000));
         return hash*31+(inputFocus?(int)(time/500):0)+(time<m.noticeUntil?1:0);
     }
+    private Color cardBase,lastTint;
+    private boolean insideCard;
+    private Color cardBase(){
+        if(!tint.equals(lastTint)){
+            BufferedImage sample=new BufferedImage(1,1,BufferedImage.TYPE_INT_ARGB);
+            sample.setRGB(0,0,tint.getRGB());
+            Graphics2D context=sample.createGraphics();
+            context.setColor(card);context.fillRect(0,0,1,1);context.dispose();
+            cardBase=new Color(sample.getRGB(0,0),true);lastTint=tint;
+        }
+        return cardBase;
+    }
+    int fps(){return Settings.FPS[s.fps];}
     void menu(BufferedImage image,int x,int y,boolean active){
         now=PlayerModel.now();
         pulse=pressPulse();
-        boolean stable=s.reduced||now-Math.max(start,turn)>480;
+        boolean stable=s.reduced||now-turn>=160&&now-gear>=420;
         Hit next=null;
         boolean notice=now<m.noticeUntil;
         long second=m.position()/1000;
         for(Hit a:hits)if(a.contains(x,y))next=a;
         Rectangle clip=null;
-        if(stable&&settled&&wasDark==s.dark()&&lastCanvas==image&&m.dirty==lastDirty&&page.equals(m.pageId())&&drag==null
+        if(stable&&settled&&wasDark==s.dark()&&lastCanvas==image&&m.dirty==lastDirty&&page.equals(m.pageId())
            &&notice==noticeDrawn){
-            if(hoverArea!=null)clip=new Rectangle(hoverArea);
-            if(next!=null)clip=clip==null?new Rectangle(next):clip.union(next);
+            if(drag!=null&&pressed!=null){
+                clip=new Rectangle(pressed.x-8,pressed.y-32,pressed.width+16,56);
+            }else if(hoverArea!=null)clip=new Rectangle(hoverArea);
+            if(!s.reduced&&now-turn<540){
+                Rectangle navArea=new Rectangle(8,76,200,448);
+                clip=clip==null?navArea:clip.union(navArea);
+            }
+            if(next!=null&&drag==null)clip=clip==null?new Rectangle(next):clip.union(next);
             if(previousHint!=null)clip=clip==null?new Rectangle(previousHint):clip.union(previousHint);
-            if(next!=null&&!next.label.isEmpty()){
+            if(drag==null&&next!=null&&!next.label.isEmpty()){
                 Rectangle tooltip=new Rectangle(Math.min(W-704,Math.max(0,x-352)),Math.max(0,y-56),704,64);
                 clip=clip.union(tooltip);
             }
@@ -325,9 +400,14 @@ final class Deck {
                 Rectangle cursor=new Rectangle(256,104,368,40);
                 clip=clip==null?cursor:clip.union(cursor);
             }
-            if(m.track!=null&&(second!=clockSecond||m.screen.equals("lyrics"))){
-                Rectangle clock=m.screen.equals("lyrics")?new Rectangle(248,144,752,512):new Rectangle(312,560,444,100);
+            if(m.track!=null&&second!=clockSecond){
+                Rectangle clock=new Rectangle(480,610,292,42);
                 clip=clip==null?clock:clip.union(clock);
+            }
+            if(m.screen.equals("lyrics")){
+                Rectangle rows=manual!=(lyric>=0)?new Rectangle(256,96,736,336):
+                    paintedPosition!=cursor(now)?new Rectangle(256,144,736,288):new Rectangle(280,250,688,52);
+                clip=clip==null?rows:clip.union(rows);
             }
             if(clip!=null)clip.grow(10,10);
         }
@@ -358,26 +438,41 @@ final class Deck {
         Graphics2D main=begin(image,W,H);
         designW=W;designH=H;g=main;
         if(clip!=null)main.clip(clip);
-        main.setComposite(AlphaComposite.Clear);main.fillRect(0,0,W,H);
+        // Interior updates can replace both flat fills in a single opaque write to the ARGB raster.
+        insideCard=clip!=null&&!m.screen.equals("home")&&new Rectangle(240,102,768,420).contains(clip);
         main.setComposite(AlphaComposite.Src);
-        surface(0,0,W,H,22,tint);
+        Backdrop background=homeBackdrop;
+        cached=clip==null&&m.screen.equals("home")&&background!=null&&background.tint.equals(tint)
+            &&background.image.getWidth()==image.getWidth()&&background.image.getHeight()==image.getHeight();
+        if(cached){
+            pane.setBounds(0,0,W,H);radius=22;
+            java.awt.image.DataBufferInt source=(java.awt.image.DataBufferInt)background.image.getRaster().getDataBuffer();
+            java.awt.image.DataBufferInt target=(java.awt.image.DataBufferInt)image.getRaster().getDataBuffer();
+            System.arraycopy(source.getData(),0,target.getData(),0,image.getWidth()*image.getHeight());
+        }else if(insideCard){
+            main.setColor(cardBase());main.fillRect(0,0,W,H);
+        }else{
+            main.setComposite(AlphaComposite.Clear);main.fillRect(0,0,W,H);
+            main.setComposite(AlphaComposite.Src);
+            surface(0,0,W,H,22,tint);
+        }
         main.setComposite(AlphaComposite.SrcOver);
-        panel(0,this::nav);
+        nav();
         if(settingsPage()&&now-gear<420&&!s.reduced){
             Graphics2D saved=g;g=(Graphics2D)g.create();
             double u=Settings.unit((now-gear-115)/260.);
             g.clipRect(224,20,812,(int)(536*(1-Math.pow(1-u,3))));
             drawPage();g.dispose();g=saved;
-        }else panel(1,this::drawPage);
+        }else drawPage();
         long elapsed=now-turn;
         int fade=s.reduced?120:160;
-        if(old!=null&&elapsed<fade&&!s.reduced){
+        if(turn!=0&&old!=null&&elapsed<fade&&!s.reduced){
             Graphics2D overlay=(Graphics2D)main.create();
             overlay.clipRect(232,24,784,520);
             overlay.setComposite(AlphaComposite.SrcOver.derive(1-elapsed/(float)fade));
             overlay.drawImage(old,0,0,W,H,null);overlay.dispose();
         }
-        panel(2,this::bar);
+        bar();
         String message=now<m.noticeUntil?m.note:hint;
         if(!message.isEmpty()){
             int w=Math.min(680,Math.max(96,message.length()*16+32));
@@ -390,7 +485,7 @@ final class Deck {
     }
     private boolean settingsPage(){return m.screen.equals("settings")||m.screen.equals("login")||m.screen.equals("playback");}
     private void nav(){
-        box(0,0,216,H,22,new Color(s.dark()?0x70101b2a:0x72eff6ff,true));
+        if(!cached)sidebarBase();
         box(16,20,184,40,10,raised);
         if(hit(16,20,184,40,"",()->{m.page("search");inputFocus=true;}))box(16,20,184,40,10,hover);
         icon("search",28,30,20,sub);text(m.query.isEmpty()?t("shortSearch"):m.query,60,40,128,14,sub);
@@ -432,7 +527,7 @@ final class Deck {
         tool("next","next",x+104,y+8,m.track==null?null:m::skip);
     }
     private void bar(){
-        box(232,560,784,96,16,card);
+        if(!cached)barBase();
         art(m.cover,248,578,60,12,false);
         hit(240,568,252,80,t("lyrics"),()->m.page("lyrics"));
         text(m.track==null?t("empty"):m.track.name,320,596,164,16,ink);
@@ -469,7 +564,7 @@ final class Deck {
         });
         if(m.screen.equals("home"))choice("mode",728,28,288,new String[]{"shared","solo"},m.solo?1:0,i->m.mode(i==1));
         if(m.screen.equals("home")){home();return;}
-        box(232,80,784,464,20,card);
+        if(!insideCard)box(232,80,784,464,20,card);
         switch(m.screen){
             case "settings":settings();break;
             case "playback":playback();break;
@@ -484,7 +579,7 @@ final class Deck {
         }
     }
     private void home(){
-        box(232,80,512,232,20,card);box(760,80,256,232,20,card);
+        if(!cached)homeBase();
         art(m.cover,256,104,184,16,false);
         hit(256,104,184,184,t("lyrics"),()->m.page("lyrics"));
         text(t(m.solo?"solo":"shared"),464,120,244,12,sub);
@@ -504,7 +599,7 @@ final class Deck {
             art(m.portrait(who.avatar),784,136+40*j,32,16,true);
             text(who.name,828,152+40*j,164,14,ink);
         }
-        box(232,328,784,216,20,card);text(t("recommend"),256,360,360,16,ink);
+        text(t("recommend"),256,360,360,16,ink);
         button("refresh",888,344,104,false,m::recommend);
         Library.Page<Library.Playlist> rec=m.library.recommended;
         if(rec.rows.isEmpty())text(status(rec),256,428,712,14,sub);
@@ -625,11 +720,19 @@ final class Deck {
         text(t("islandSize"),640,372,348,16,ink);
         choice("islandSize",640,392,348,new String[]{"normal","large","larger"},s.islandSize,i->s.islandSize=i);
         text(t("islandStyle"),640,448,348,16,ink);
-        choice("islandStyle",640,468,350,new String[]{"compact","coverStyle","wordsStyle","vinyl","timeStyle"},s.islandStyle,i->s.islandStyle=i);
+        String[] names={"compact","coverStyle","wordsStyle","vinyl","timeStyle"};
+        for(int i=0;i<names.length;i++){
+            int bit=1<<i,x=640+i*70;
+            boolean on=s.has(bit);
+            if(hit(x,464,69,60,t(names[i]),()->{cue=-1;s.flip(bit);m.saveSettings();}))box(x,464,69,60,10,hover);
+            center(t(names[i]),x,477,69,13,ink);
+            switches.computeIfAbsent(names[i],k->new Toggle(on)).draw(x+11,492,on);
+        }
     }
     private void overlay(int i){s.overlay=i;}
     private void playback(){
-        text(t("space"),256,116,360,16,ink);
+        text(t("space"),256,116,204,16,ink);
+        button("resetSound",472,96,136,false,()->{s.resetSound();m.saveSettings();});
         choice("direction",256,144,352,new String[]{"direction0","direction1","direction2","direction3"},s.direction,i->s.direction=i);
         slider("width",256,200,160,s.space,0,100,"%",v->s.space=v);
         slider("room",440,200,168,s.room,0,100,"%",v->s.room=v);
@@ -700,15 +803,17 @@ final class Deck {
         button("move",768,104,112,false,()->{overlay(2);m.page("position");});
         button("reset",888,104,104,false,()->{s.x=.5;s.y=1;m.saveSettings();});
         List<PlayerModel.Lyric> lines=m.displayedLines();
-        int current=lyric<0?Math.max(0,m.index()):lyric;
+        if(lyric>=lines.size())lyric=lines.size()-1;
+        manual=lyric>=0;paintedPosition=cursor(now);
+        int current=(int)Math.round(paintedPosition);
         if(lines.isEmpty())center(t("noWords"),256,284,736,16,sub);
-        int shift=lyric<0&&!lines.isEmpty()?(int)(56*Karaoke.offset(m,current)):0;
         Shape prior=g.getClip();g.clipRect(256,144,736,288);
-        for(int j=-3;j<=2;j++){
+        for(int j=-3;j<=3;j++){
             int i=current+j;if(i<0||i>=lines.size())continue;
-            PlayerModel.Lyric item=lines.get(i);int y=276+j*56+shift;
-            if(y<128||y>=440)continue;
-            if(hit(256,y-16,736,52,time(item.at),()->{if(m.solo){m.seek(item.at/(double)m.track.ms);lyric=-1;}else lyric=i;}))box(256,y-16,736,52,12,hover);
+            PlayerModel.Lyric item=lines.get(i);int y=276+(int)Math.round((i-paintedPosition)*56);
+            int top=Math.max(144,y-16),bottom=Math.min(432,y+36);
+            if(top>=bottom)continue;
+            if(hit(256,top,736,bottom-top,time(item.at),()->{if(m.solo){m.seek(item.at/(double)m.track.ms);lyric=-1;}else {lyric=i;scrollStart=i;}}))box(256,y-16,736,52,12,hover);
             if(j==0&&i==m.index()&&s.style==2)Karaoke.paint(g,m,i,624,y,672,22,sub,accent);
             else center(item.text,288,y,672,j==0?20:14,j==0?ink:sub);
             center(m.paired(item),288,y+24,672,12,faint);
@@ -731,11 +836,25 @@ final class Deck {
         if(pressed==null||s.reduced||now-touch>=320)return 0;
         return Math.sin(Math.PI*Settings.unit((now-touch)/320.));
     }
+    private long folding;
+    private double foldFrom;
+    void fold(long opened){
+        folding=PlayerModel.now();
+        foldFrom=Settings.unit(spring(folding-opened,280,16));
+    }
+    boolean folding(){return !s.reduced&&folding!=0&&PlayerModel.now()-folding<280;}
+    private double expansion(boolean mini,long since){
+        if(s.reduced||!mini&&folding==0)return mini?1:0;
+        if(mini)return Settings.unit(spring(now-since,280,16));
+        double p=Settings.unit((now-folding)/280.);
+        return foldFrom*(1-p*p*(3-2*p));
+    }
     void hud(BufferedImage image,boolean mini,int blocks,int progress,long since){
         colors();now=PlayerModel.now();hits.clear();mx=my=-1;
         damage=null;pulse=mini?pressPulse():0;
         g=begin(image,640,160);designW=640;designH=160;
-        if(s.overlay==3&&!mini){
+        boolean closing=!mini&&folding();
+        if(s.overlay==3&&!mini&&!closing){
             surface(12,8,416,120,24,tint);
             if(m.track!=null){
                 art(m.cover,28,24,88,16,false);
@@ -745,23 +864,25 @@ final class Deck {
                 box(198,94,202,5,3,raised);
                 box(198,94,(int)(202*Settings.unit(m.position()/(double)Math.max(1,m.track.ms))),5,3,accent);
             }
-        }else if(s.overlay==2&&!mini){
+        }else if(s.overlay==2&&!mini&&!closing){
             int idx=m.index();
             surface(8,8,624,144,24,new Color(0xb014233a,true));
             if(m.screen.equals("position"))center(t("drag"),32,80,576,16,Color.WHITE);
             else if(idx<0)center(m.track==null?t("lyrics"):m.track.name,32,80,576,20,Color.WHITE);
             else Karaoke.rolling(g,m);
         }else{
-            double u=mini?(s.reduced?1:Settings.unit(spring(now-since,280,16))):0;
-            int base=s.islandStyle==0?496:584;
+            double u=expansion(mini,since);
+            boolean compact=s.has(Settings.COMPACT);
+            int base=compact?496:584;
             int w=(int)(base+(624-base)*u),h=(int)(96+48*u),x=(640-w)/2;
-            surface(x,8,w,h,s.islandStyle==4?22:46,tint);
-            if(mini){
+            surface(x,8,w,h,(int)(46+24*u),tint);
+            if(closing)g.setComposite(AlphaComposite.SrcOver.derive((float)Settings.unit(Math.abs(2*u-1))));
+            if(mini||u>.5){
                 g.clipRect(x,8,w,h);
-                g.setComposite(AlphaComposite.SrcOver.derive((float)Settings.unit((now-since-(s.reduced?0:100))/120.)));
+                if(mini&&!s.reduced)g.setComposite(AlphaComposite.SrcOver.derive((float)Settings.unit((now-since-100)/120.)));
                 tool("home","home",112,24,()->m.page("home"));tool("lyrics","lyrics",496,24,()->m.page("lyrics"));
                 center(m.track==null?t("empty"):m.track.name,152,40,336,16,ink);
-                g.setComposite(AlphaComposite.SrcOver.derive((float)Settings.unit((now-since-(s.reduced?0:130))/120.)));
+                if(mini&&!s.reduced)g.setComposite(AlphaComposite.SrcOver.derive((float)Settings.unit((now-since-130)/120.)));
                 transport(252,64);rail(112,120,416,m.track==null?0:m.position()/(double)m.track.ms,m.solo?m::seek:null);
             }else if(module()||progress>=0||blocks>0){
                 boolean state=module();
@@ -772,23 +893,35 @@ final class Deck {
                 }else icon(state?id:"blocks",x+36,38,36,accent);
                 center(label,x+72,56,w-112,24,ink);
             }else if(m.track!=null){
-                int left=100,span=w-140;
-                if(s.islandStyle==2&&m.index()>=0){
-                    Karaoke.paint(g,m,m.index(),320,52,w-64,26,sub,accent);
-                    left=56;span=w-112;
-                }else if(s.islandStyle==0){
-                    icon(m.solo?"solo":"shared",x+36,38,36,accent);
-                    text(m.track.name,x+96,52,w-136,24,ink);
-                }else{
-                    int extra=s.islandStyle==4?100:0;
-                    if(s.islandStyle==3){
+                boolean cover=s.has(Settings.COVER),vinyl=s.has(Settings.VINYL);
+                int left=36;
+                if(cover&&vinyl){
+                    // Independent artwork and record, with a 12-unit gutter and one album image.
+                    if(m.cover==null){
+                        box(x+20,24,64,64,16,raised);
+                        icon("music",x+36,40,32,ink);
+                    }else art(m.cover,x+20,24,64,16,false);
+                    box(x+96,30,52,52,26,new Color(0x101421));
+                    g.setColor(new Color(0x40587398,true));
+                    for(int r=15;r<=23;r+=4)g.drawOval(x+122-r,56-r,2*r,2*r);
+                    box(x+112,46,20,20,10,accent);
+                    box(x+120,54,4,4,2,new Color(0x101421));
+                    left=164;
+                }else if(vinyl||cover){
+                    if(vinyl){
                         box(x+16,20,72,72,36,new Color(0x101421));
-                        art(m.cover,x+26,30,52,26,false);
+                        art(m.cover,x+28,32,48,24,false);
                     }else art(m.cover,x+16,20,72,18,false);
-                    text(m.track.name,x+104,38,w-148-extra,22,ink);
-                    text(m.track.artist,x+104,65,w-148-extra,16,sub);
-                    if(extra>0)text(time(m.position()),x+w-110,52,96,22,accent);
+                    left=104;
                 }
+                int span=w-left-36,available=span-(s.has(Settings.TIME)?92:0);
+                if(s.has(Settings.WORDS)&&m.index()>=0){
+                    Karaoke.paint(g,m,m.index(),x+left+available/2,52,available,compact?20:24,sub,accent);
+                }else{
+                    text(m.track.name,x+left,compact?52:38,available,22,ink);
+                    if(!compact)text(m.track.artist,x+left,65,available,16,sub);
+                }
+                if(s.has(Settings.TIME))text(time(m.position()),x+w-114,52,88,20,accent);
                 box(x+left,84,span,4,2,raised);
                 box(x+left,84,(int)(span*Settings.unit(m.position()/(double)Math.max(1,m.track.ms))),4,2,accent);
             }

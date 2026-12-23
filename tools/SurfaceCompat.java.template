@@ -15,6 +15,8 @@ final class Surface {
     private int key;
     private int[] previous;
     void style(Deck deck){}
+    void invalidate(){last=0;}
+    void warm(Deck art,boolean small,int percent){}
     Surface(String name){id=Identifier.of("echomusic",name);}
     void draw(DrawContext ctx,int left,int top,int w,int h,int stamp,int interval,Consumer<BufferedImage> render){
         prepare(w,h,stamp,interval,render);

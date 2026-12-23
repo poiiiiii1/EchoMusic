@@ -6,7 +6,11 @@ import net.minecraft.client.MinecraftClient;
 final class GlassRenderer {
     int program,vao,fbo,tex,w,h;
     boolean failed;
-    int parameters;
+    int parameters,opacityUniform;
+    void warm(){
+        if(program!=0||failed)return;
+        try{init();}catch(RuntimeException e){failed=true;System.err.println("EchoMusic glass fallback: "+e);}
+    }
     private final int[] viewport=new int[4];
     int shader(int type,String src){
         int id=glCreateShader(type);glShaderSource(id,src);glCompileShader(id);
@@ -26,6 +30,7 @@ final class GlassRenderer {
             #version 150
             uniform sampler2D scene;
             uniform vec4 params;
+            uniform float opacity;
             in vec2 uv;
             out vec4 result;
             void main(){
@@ -34,7 +39,7 @@ final class GlassRenderer {
                 float aa=max(.6,fwidth(d)*.7);
                 float coverage=1.-smoothstep(-aa,aa,d);
                 // Keep the scene aligned with the same frame outside the pane.
-                vec2 a=vec2(.84,.84)/vec2(textureSize(scene,0));
+                vec2 a=vec2(.55)/vec2(textureSize(scene,0));
                 vec3 c=.25*(texture(scene,uv+a).rgb+texture(scene,uv-a).rgb+
                            texture(scene,uv+vec2(a.x,-a.y)).rgb+texture(scene,uv+vec2(-a.x,a.y)).rgb);
                 vec2 drift=.016*vec2(sin(params.w),cos(params.w*.83));
@@ -42,23 +47,30 @@ final class GlassRenderer {
                 float blue=max(0.,1.-length(uv-vec2(.86,.22)+drift)*2.3);
                 vec3 light=mix(vec3(.28,.46,.92),vec3(.88,.96,1.),.5*(1.-uv.x+uv.y));
                 c=mix(c,light,.13+.22*glow+.14*blue);
-                result=vec4(mix(c,vec3(.92,.98,1.),smoothstep(-1.6,0.,d)*.65),coverage);
+                result=vec4(mix(c,vec3(.92,.98,1.),smoothstep(-1.6,0.,d)*.65),coverage*opacity);
             }
             """);
         program=glCreateProgram();glAttachShader(program,v);glAttachShader(program,f);
         glLinkProgram(program);glDeleteShader(v);glDeleteShader(f);
         if(glGetProgrami(program,GL_LINK_STATUS)==0)throw new IllegalStateException(glGetProgramInfoLog(program));
+        opacityUniform=glGetUniformLocation(program,"opacity");
         parameters=glGetUniformLocation(program,"params");
         vao=glGenVertexArrays();fbo=glGenFramebuffers();tex=glGenTextures();
     }
-    void draw(Deck deck,int left,int top,int width,int height){
+    // Menu and HUD share a Deck but retain different textures between redraws.
+    private final java.awt.Rectangle r=new java.awt.Rectangle();
+    private double designW,designH;
+    private int radius;
+    void capture(Deck deck){
+        r.setBounds(deck.pane);designW=deck.designW;designH=deck.designH;radius=deck.radius;
+    }
+    void draw(Deck deck,int left,int top,int width,int height,float opacity){
         if(failed||deck==null)return;
         var win=MinecraftClient.getInstance().getWindow();
         double sx=win.getFramebufferWidth()/(double)win.getScaledWidth(),sy=win.getFramebufferHeight()/(double)win.getScaledHeight();
-        var r=deck.pane;
-        int x=(int)Math.round((left+width*r.x/deck.designW)*sx);
-        int y=win.getFramebufferHeight()-(int)Math.round((top+height*(r.y+r.height)/deck.designH)*sy);
-        int rw=(int)Math.round(width*r.width/deck.designW*sx),rh=(int)Math.round(height*r.height/deck.designH*sy);
+        int x=(int)Math.round((left+width*(double)r.x/designW)*sx);
+        int y=win.getFramebufferHeight()-(int)Math.round((top+height*(double)(r.y+r.height)/designH)*sy);
+        int rw=(int)Math.round(width*(double)r.width/designW*sx),rh=(int)Math.round(height*(double)r.height/designH*sy);
         if(rw<=0||rh<=0)return;
         int draw=glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING),read=glGetInteger(GL_READ_FRAMEBUFFER_BINDING);
         int active=glGetInteger(GL_ACTIVE_TEXTURE),before=glGetInteger(GL_CURRENT_PROGRAM),array=glGetInteger(GL_VERTEX_ARRAY_BINDING);
@@ -71,7 +83,7 @@ final class GlassRenderer {
             glBindTexture(GL_TEXTURE_2D,tex);
             glBindFramebuffer(GL_READ_FRAMEBUFFER,draw);
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER,fbo);
-            int div=deck.fast()?9:6;
+            int div=deck.fast()?3:2;
             if(w!=rw/div||h!=rh/div){
                 w=Math.max(1,rw/div);h=Math.max(1,rh/div);
                 glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,w,h,0,GL_RGBA,GL_UNSIGNED_BYTE,0L);
@@ -85,7 +97,8 @@ final class GlassRenderer {
             glBlitFramebuffer(x,y,x+rw,y+rh,0,0,w,h,GL_COLOR_BUFFER_BIT,GL_LINEAR);
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER,draw);
             glViewport(x,y,rw,rh);glUseProgram(program);glBindVertexArray(vao);
-            glUniform4f(parameters,rw,rh,(float)(deck.radius*width*sx/deck.designW),deck.phase());
+            glUniform1f(opacityUniform,opacity);
+            glUniform4f(parameters,rw,rh,(float)(radius*width*sx/designW),deck.phase());
             glDrawArrays(GL_TRIANGLES,0,3);
         }catch(RuntimeException e){failed=true;System.err.println("EchoMusic glass fallback: "+e);}
         finally{

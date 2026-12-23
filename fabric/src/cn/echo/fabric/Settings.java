@@ -13,6 +13,13 @@ final class Settings {
     boolean reduced,sounds=true;
     static final int[] FPS={20,30,45,60,90,120};
     int fps=1,preset=1,islandSize=1,islandStyle=1;
+    static final int COMPACT=1,COVER=2,WORDS=4,VINYL=8,TIME=16;
+    private static final int[] LEGACY={COMPACT,COVER,WORDS,VINYL,COVER|TIME};
+    int islandParts=-1;
+    int parts(){return islandParts<0?LEGACY[clamp(islandStyle,0,4)]:islandParts&31;}
+    boolean has(int flag){return (parts()&flag)!=0;}
+    void flip(int flag){islandParts=parts()^flag;}
+    void resetSound(){direction=room=bass=treble=0;space=64;bearing=0;}
     int interval(){return (1000+FPS[fps]-1)/FPS[fps];}
     int islandScale(){return 120+islandSize*25;}
     void preset(int i){preset=i;}
@@ -22,8 +29,9 @@ final class Settings {
     static final int[] BITRATES={128000,192000,320000};
     static final String[] QUALITY_IDS={"standard","higher","exhigh","lossless","hires","jyeffect","sky","vivid","dolby","jymaster"};
     boolean dark(){
+        if(theme!=2)return theme==1;
         int hour=java.time.LocalTime.now().getHour();
-        return theme==1||theme==2&&(day<=night?hour<day||hour>=night:hour<day&&hour>=night);
+        return (day<=night?hour<day||hour>=night:hour<day&&hour>=night);
     }
     static double unit(double v){return Double.isFinite(v)?Math.max(0,Math.min(1,v)):.5;}
     private static int clamp(int v,int lo,int hi){return Math.max(lo,Math.min(hi,v));}

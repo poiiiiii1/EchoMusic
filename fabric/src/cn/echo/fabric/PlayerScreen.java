@@ -18,7 +18,7 @@ final class PlayerScreen extends Screen {
     private final long opened=PlayerModel.now();
     PlayerScreen(PlayerModel model,Deck deck,Surface surface){
         super(Text.literal("EchoMusic"));this.m=model;this.deck=deck;this.surface=surface;
-        deck.enter(true);
+        deck.enter(true);surface.invalidate();
     }
     @Override public boolean shouldPause(){return false;}
     @Override public void render(DrawContext ctx,int mx,int my,float dt){
@@ -30,6 +30,15 @@ final class PlayerScreen extends Screen {
         if(!resizing){w=Math.max(1,(int)Math.round(factor*dw));h=Math.max(1,(int)Math.round(factor*dh));}
         x=position?(int)((width-w)*m.prefs.x):(width-w)/2;
         y=position?(int)((height-h-32)*m.prefs.y):mini?4:(height-h)/2;
+        // Move a cached texture rather than rerasterizing the entire page for each spring step.
+        double opacity=1;
+        if(!mini&&!position&&!m.prefs.reduced){
+            long age=PlayerModel.now()-opened;
+            if(age<380){
+                y+=(int)Math.round(Math.min(y,18/zoom)*(1-Deck.spring(age,280,16)));
+                opacity=Settings.unit((age+16)/150.);
+            }
+        }
         int px=px(mx),py=py(my);
         int interval=focus?m.prefs.interval():250;
         int stamp=deck.frameKey(px,py,mini);
@@ -37,7 +46,7 @@ final class PlayerScreen extends Screen {
         surface.prepare(w,h,stamp,interval,im->{
             if(mini||position)deck.hud(im,mini,0,-1,opened);else deck.menu(im,px,py,focus);
         });
-        surface.paint(ctx,x,y,w,h,1);
+        surface.paint(ctx,x,y,w,h,opacity);
     }
     private int px(double a){return (int)((a-x)*dw/Math.max(1,w));}
     private int py(double b){return (int)((b-y)*dh/Math.max(1,h));}
@@ -91,5 +100,5 @@ final class PlayerScreen extends Screen {
         if(key==GLFW.GLFW_KEY_SPACE)m.playPause();
         return super.keyPressed(key,scancode,mods);
     }
-    @Override public void removed(){if(m.screen.equals("position"))m.page("lyrics");deck.release();m.cancelQr();deck.sound.play(m.prefs,7);}
+    @Override public void removed(){if(m.screen.equals("mini"))deck.fold(opened);if(m.screen.equals("position"))m.page("lyrics");deck.release();m.cancelQr();deck.sound.play(m.prefs,7);}
 }
