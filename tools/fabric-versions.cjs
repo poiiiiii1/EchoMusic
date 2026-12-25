@@ -124,7 +124,7 @@ async function build(v){
  for(const sub of ['generated','classes','resources'])fs.mkdirSync(dir+'/'+sub,{recursive:true});
  for(const cls of fs.readdirSync(dir+'/classes',{recursive:true}).filter(s=>s.endsWith('.class')))fs.unlinkSync(path.join(dir,'classes',cls));
  for(const name of files){
-  if(k!==211&&name==='GlassRenderer.java')continue;
+  if(k!==211&&['GlassRenderer.java','GpuMenu.java','MenuAtlas.java'].includes(name))continue;
   if(name==='Wire.java'&&k<205)continue;
   let raw=fs.readFileSync(k!==211&&name==='Surface.java'?path.join(root,'tools','SurfaceCompat.java.template'):src+'/'+name,'utf8').replace(/\r\n/g,'\n');
   let out=name.match(/^(PlayerScreen|EchoClient|Surface|Wire)\./)?(modernGame?modern(raw,k):named(raw,k)):raw;

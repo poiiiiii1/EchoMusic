@@ -19,32 +19,39 @@ final class Surface {
     private Deck deck;
     private final GlassRenderer glass=new GlassRenderer();
     private java.nio.IntBuffer buffer;
+    private GpuMenu menu;
+    private boolean menuFailed,hardware;
+    private int targetWidth,targetHeight;
+    private long resizeAt;
     void style(Deck deck){this.deck=deck;}
     Surface(String name){id=Identifier.of("echomusic",name);}
     void draw(DrawContext ctx,int left,int top,int w,int h,int stamp,int interval,Consumer<BufferedImage> render){
-        prepare(w,h,stamp,interval,render);
+        hardware=false;
+        prepareRaster(w,h,stamp,interval,render);
         paint(ctx,left,top,w,h,1);
     }
-    void invalidate(){cap=-1;}
+    void invalidate(){
+        cap=-1;
+        if(menu!=null)menu.cancelTransition();
+    }
     void warm(Deck art,boolean small,int percent){
         var window=MinecraftClient.getInstance().getWindow();
         int w=small?640:Deck.W,h=small?160:Deck.H;
         double scale=Math.min(percent*.01/window.getScaleFactor(),
             Math.min((window.getScaledWidth()-8.)/w,(window.getScaledHeight()-8.)/h));
-        reserve(Math.max(1,(int)Math.round(w*scale)),Math.max(1,(int)Math.round(h*scale)));
-        if(!small){
-            Thread worker=new Thread(art.homeCache(canvas.getWidth(),canvas.getHeight()),"EchoMusic-backdrop");
-            worker.setDaemon(true);worker.start();
-        }
+        int baseWidth=Math.max(1,(int)Math.round(w*scale));
+        int baseHeight=Math.max(1,(int)Math.round(h*scale));
+        if(small)reserve(baseWidth,baseHeight);
+        else tryMenu((int)Math.round(baseWidth*window.getScaleFactor()),
+                     (int)Math.round(baseHeight*window.getScaleFactor()),null);
         glass.warm();
     }
     private void reserve(int baseW,int baseH){
         MinecraftClient mc=MinecraftClient.getInstance();
-        double zoom=mc.getWindow().getScaleFactor();
-        double scale=zoom;
+        double scale=mc.getWindow().getScaleFactor();
         int tw=Math.max(1,(int)Math.round(baseW*scale)),th=Math.max(1,(int)Math.round(baseH*scale));
         if(canvas==null||canvas.getWidth()!=tw||canvas.getHeight()!=th){
-            Deck current=deck;release();deck=current;
+            releaseRaster();
             canvas=new BufferedImage(tw,th,BufferedImage.TYPE_INT_ARGB);
             previous=new int[tw*th];buffer=org.lwjgl.system.MemoryUtil.memAllocInt(tw*th);
             texture=new NativeImageBackedTexture(tw,th,false);
@@ -53,15 +60,40 @@ final class Surface {
         }
     }
     void prepare(int baseW,int baseH,int stamp,int interval,Consumer<BufferedImage> render){
+        double zoom=MinecraftClient.getInstance().getWindow().getScaleFactor();
+        int w=Math.max(1,(int)Math.round(baseW*zoom)),h=Math.max(1,(int)Math.round(baseH*zoom));
+        boolean wasHardware=hardware;
+        hardware=deck!=null&&deck.fullMenu()&&!menuFailed;
+        if(wasHardware!=hardware)invalidate();
+        if(hardware){
+            long now=System.nanoTime();
+            if(w!=targetWidth||h!=targetHeight){
+                targetWidth=w;targetHeight=h;resizeAt=now;
+            }
+            // During a burst of scale changes composite the current layer at the
+            // requested size. Rasterize new glyphs once the size has settled.
+            boolean settling=wasHardware&&menu!=null&&!menu.sized(w,h)&&now-resizeAt<110_000_000L;
+            if(settling){
+                w=menu.width();
+                h=menu.height();
+            }
+            boolean resized=menu==null||!menu.sized(w,h);
+            if(resized||needsFrame(stamp,interval,now)){
+                if(tryMenu(w,h,render))schedule(stamp,interval,now,resized);
+                else{hardware=false;invalidate();}
+            }
+            if(hardware)return;
+        }
+        prepareRaster(baseW,baseH,stamp,interval,render);
+    }
+    private void prepareRaster(int baseW,int baseH,int stamp,int interval,Consumer<BufferedImage> render){
         reserve(baseW,baseH);
         int tw=canvas.getWidth(),th=canvas.getHeight();
         // Carry the fractional deadline forward instead of rounding every period to milliseconds.
         long now=System.nanoTime();
         boolean full=nextFrame==0;
-        if(full||cap!=interval||stamp!=key&&now+300_000L>=nextFrame){
-            long period=interval==250||deck==null?interval*1_000_000L:1_000_000_000L/deck.fps();
-            nextFrame=full||cap!=interval||now-nextFrame>=period?now+period:nextFrame+period;
-            cap=interval;key=stamp;
+        if(needsFrame(stamp,interval,now)){
+            schedule(stamp,interval,now,full);
             render.accept(canvas);
             if(deck!=null)glass.capture(deck);
             int[] px=((DataBufferInt)canvas.getRaster().getDataBuffer()).getData();
@@ -102,24 +134,54 @@ final class Surface {
             glTexSubImage2D(GL_TEXTURE_2D,0,left,top,stride,bottom-top,GL_BGRA,GL_UNSIGNED_INT_8_8_8_8_REV,buffer);
         }
     }
+    private boolean needsFrame(int stamp,int interval,long now){
+        return nextFrame==0||cap!=interval||stamp!=key&&now+300_000L>=nextFrame;
+    }
+    private void schedule(int stamp,int interval,long now,boolean resized){
+        long period=interval==250||deck==null?interval*1_000_000L:1_000_000_000L/deck.fps();
+        nextFrame=resized||cap!=interval||now-nextFrame>=period?now+period:nextFrame+period;
+        cap=interval;key=stamp;
+    }
+    private boolean tryMenu(int w,int h,Consumer<BufferedImage> render){
+        if(menuFailed)return false;
+        try{
+            if(menu==null)menu=new GpuMenu();
+            if(render==null)menu.warm(Math.max(1,w),Math.max(1,h));
+            else{
+                menu.update(w,h,deck,render);
+                glass.capture(deck);
+            }
+            return true;
+        }catch(RuntimeException failure){
+            if(menu!=null)menu.close();
+            menu=null;menuFailed=true;
+            System.err.println("EchoMusic menu renderer fallback: "+failure);
+            return false;
+        }
+    }
     void paint(DrawContext ctx,int left,int top,int w,int h,double opacity){
-        if(canvas==null||opacity<=0||w<=0||h<=0)return;
-        int tw=canvas.getWidth(),th=canvas.getHeight();
+        if((canvas==null&&!hardware)||opacity<=0||w<=0||h<=0)return;
         ctx.draw();
-        float u=0;int pixels=tw;
+        float u=0;
         float a=(float)Settings.unit(opacity);
         RenderSystem.setShaderColor(1,1,1,a);
         RenderSystem.enableBlend();RenderSystem.defaultBlendFunc();
         glass.draw(deck,left,top,w,h,a);
-        ctx.drawTexture(id,left,top,w,h,u,0f,pixels,th,tw,th);
+        if(hardware)menu.draw(left,top,w,h,a);
+        else ctx.drawTexture(id,left,top,w,h,u,0f,canvas.getWidth(),canvas.getHeight(),canvas.getWidth(),canvas.getHeight());
         RenderSystem.disableBlend();
         RenderSystem.setShaderColor(1,1,1,1);
     }
     void release(){
         if(!RenderSystem.isOnRenderThread()){RenderSystem.recordRenderCall(this::release);return;}
+        releaseRaster();
+        if(menu!=null)menu.close();
+        menu=null;hardware=false;menuFailed=false;targetWidth=targetHeight=0;deck=null;nextFrame=0;
+        glass.close();
+    }
+    private void releaseRaster(){
         if(texture!=null)MinecraftClient.getInstance().getTextureManager().destroyTexture(id);
         if(buffer!=null)org.lwjgl.system.MemoryUtil.memFree(buffer);
-        buffer=null;texture=null;canvas=null;previous=null;deck=null;
-        glass.close();
+        buffer=null;texture=null;canvas=null;previous=null;
     }
 }

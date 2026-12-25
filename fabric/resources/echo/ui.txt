@@ -8,6 +8,21 @@ lyrics|歌词|Lyrics
 comments|歌曲评论|Comments
 playback|播放设置|Playback
 settings|设置|Settings
+colors|配色|Colors
+schemes|动态渐变|Live gradients
+spectrum|自选色谱|Color picker
+scheme0|紫白星云|Lilac mist
+scheme1|翡翠极光|Aurora
+scheme2|樱花落日|Sunset
+scheme3|深海冰蓝|Ocean
+scheme4|彩虹流光|Rainbow
+scheme5|我的渐变|Custom
+colorA|起点|Start
+colorB|终点|End
+flowSpeed|流动速度|Flow speed
+resetColors|还原配色|Restore
+colorHelp|拖动色谱和色板，设置两端的颜色|Drag to edit each end of your gradient
+flowStill|已开启减少动态|Reduced motion is on
 login|扫码登录|Sign in
 account|网易云账号|Account
 playlist|歌单|Playlists
@@ -97,9 +112,6 @@ size|歌词大小|Lyric size
 move|拖动定位|Position
 reset|复位|Reset
 style|歌词样式|Style
-style0|滚动|Scroll
-style1|单行|Single line
-style2|逐字滚动|Karaoke
 picks|精选歌单|Featured
 ranks|排行榜|Charts
 daily|每日推荐|Daily mix
@@ -217,8 +229,8 @@ loadingAudio|正在加载音源|Loading audio
 drag|拖动歌词后松开鼠标保存|Drag and release to save
 frameRate|界面帧率上限|UI frame limit
 look|玻璃样式|Glass style
-fast|流畅|Fast
-soft|液态玻璃|Liquid
+fast|流畅紫光|Violet Lite
+soft|紫晶玻璃|Amethyst
 clearLook|极光霜蓝|Aurora
 contrast|高对比|Contrast
 islandSize|灵动岛大小|Island size

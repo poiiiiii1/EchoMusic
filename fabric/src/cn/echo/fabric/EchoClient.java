@@ -92,7 +92,7 @@ public final class EchoClient implements ClientModInitializer {
     }
     private void open(String page){
         MinecraftClient mc=MinecraftClient.getInstance();
-        if(!(mc.currentScreen instanceof PlayerScreen))mc.setScreen(new PlayerScreen(model,art,page.equals("mini")?hud:menu));
+        if(!(mc.currentScreen instanceof PlayerScreen))mc.setScreen(new PlayerScreen(model,art,menu));
         model.page(page);
     }
     private void drawHud(DrawContext ctx){

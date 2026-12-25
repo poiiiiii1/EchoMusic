@@ -8,9 +8,16 @@ import java.nio.file.*;
 /** Local preferences. Includes no session, QR code, music profile or server address. */
 final class Settings {
     private static final Gson GSON=new Gson();
-    int theme=1, style=2, scale=100, uiScale=100, quality=2, lyricMix=2, volume=54, order;
+    int theme=1, scale=100, uiScale=100, quality=2, lyricMix=2, volume=54, order;
     int overlay=1,day=7,night=19,language,effects=35;
     boolean reduced,sounds=true;
+    int scheme,flow=100;
+    // Separate HSV components preserve the chosen hue even at black or white.
+    int hueA=260,satA=65,lightA=100,hueB=190,satB=48,lightB=100;
+    void resetColors(){
+        scheme=0;flow=100;
+        hueA=260;satA=65;lightA=100;hueB=190;satB=48;lightB=100;
+    }
     static final int[] FPS={20,30,45,60,90,120};
     int fps=1,preset=1,islandSize=1,islandStyle=1;
     static final int COMPACT=1,COVER=2,WORDS=4,VINYL=8,TIME=16;
@@ -42,8 +49,11 @@ final class Settings {
         fps=clamp(fps,0,FPS.length-1);preset=clamp(preset,0,5);
         islandSize=clamp(islandSize,0,2);islandStyle=clamp(islandStyle,0,4);
         day=clamp(day,0,23);night=clamp(night,0,23);
-        theme=clamp(theme,0,2);style=clamp(style,0,2);effects=clamp(effects,0,100);
+        theme=clamp(theme,0,2);effects=clamp(effects,0,100);
         language=clamp(language,0,1);uiScale=clamp(uiScale,60,160);scale=clamp(scale,60,160);
+        scheme=clamp(scheme,0,Palette.CUSTOM);flow=clamp(flow,20,200);
+        hueA=clamp(hueA,0,360);satA=clamp(satA,0,100);lightA=clamp(lightA,0,100);
+        hueB=clamp(hueB,0,360);satB=clamp(satB,0,100);lightB=clamp(lightB,0,100);
         quality=clamp(quality,0,QUALITY_IDS.length-1);
         lyricMix=clamp(lyricMix,0,3);volume=clamp(volume,0,100);
         x=unit(x);y=unit(y);

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "echomusic",
-  "version": "4.1.2",
+  "version": "4.1.5",
   "name": "回声 · EchoMusic",
   "description": "游戏内同步听歌、扫码登录与滚动歌词",
   "environment": "client",

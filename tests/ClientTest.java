@@ -59,6 +59,29 @@ public class ClientTest {
         }
         check(view.click(946,332)&&ui.prefs.overlay==3,"song card HUD");
         check(view.click(854,332)&&ui.prefs.overlay==2,"fixed HUD");
+        check(view.click(840,44)&&ui.screen.equals("colors"),"color settings");
+        view.menu(im,0,0,true);
+        for(int i=0;i<=Palette.CUSTOM;i++){
+            check(view.click(320+176*(i%2),180+92*(i/2))&&ui.prefs.scheme==i,"color preset "+i);
+        }
+        check(view.click(752,422),"start hue");view.release();
+        check(ui.prefs.hueA==120&&ui.prefs.hueB==190,"independent start color");
+        check(view.click(912,164)&&view.click(700,422),"end hue");view.drag(812,422);view.release();
+        check(view.click(800,247),"color saturation and value");view.drag(902,297);view.release();
+        check(ui.prefs.satB==75&&ui.prefs.lightB==50&&ui.prefs.hueB==180&&ui.prefs.hueA==120,"two-axis picker");
+        var settingsPath=java.nio.file.Files.createTempFile("echo-colors",".json");
+        try{
+            ui.prefs.save(settingsPath);
+            Settings loaded=Settings.load(settingsPath);
+            check(loaded.scheme==Palette.CUSTOM&&loaded.hueA==120&&loaded.satB==75&&loaded.lightB==50,"save custom colors");
+            java.nio.file.Files.writeString(settingsPath,"{\"style\":1,\"scheme\":999,\"hueA\":-4,\"flow\":500}");
+            loaded=Settings.load(settingsPath);
+            check(loaded.hueA==0&&loaded.flow==200&&loaded.scheme==Palette.CUSTOM,"load old settings and clamp color ranges");
+        }finally{java.nio.file.Files.deleteIfExists(settingsPath);}
+        check(view.click(926,114)&&ui.prefs.scheme==0&&ui.prefs.hueB==190&&ui.prefs.parts()==mask,"reset only colors");
+        ui.back();check(ui.screen.equals("settings"),"back from color picker");
+        ui.lyrics("mini");check(ui.prefs.overlay==2,"legacy mini command uses karaoke");
+        ui.lyrics("full");check(ui.prefs.overlay==2,"legacy full command uses karaoke");
         ui.page("playback");view.menu(im,0,0,true);
         ui.prefs.bass=4;ui.prefs.treble=-2;ui.prefs.direction=2;ui.prefs.room=50;ui.prefs.space=15;
         check(view.click(520,116)&&ui.prefs.bass==0&&ui.prefs.treble==0&&ui.prefs.direction==0&&ui.prefs.room==0&&ui.prefs.space==64&&ui.prefs.parts()==mask,"reset sound");

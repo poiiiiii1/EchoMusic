@@ -28,7 +28,7 @@ final class PlayerModel {
     boolean rememberEnabled,rememberAvailable;
     int rememberSeq;
     long rememberDeadline,rememberReply;
-    int revision=-1,serial=-1,scroll,lyrics=2,dirty;
+    int revision=-1,serial=-1,scroll,dirty;
     long nextState,noticeUntil,nextCheck,transition,latestReply;
     int request,streamSeq,qrSeq,checkSeq,searchSeq,accountSeq,soloSeq,actualBitrate,coverVersion;
     long qualityDue,suggestDue;
@@ -89,7 +89,7 @@ final class PlayerModel {
     Settings prefs=new Settings();
     private Path preferenceFile;
     void loadSettings(Path file){preferenceFile=file;prefs=Settings.load(file);audio.volume=prefs.volume/100f;changed();}
-    void changed(){audio.settings=prefs;lyrics=prefs.overlay==2?(prefs.style==1?1:2):0;dirty++;}
+    void changed(){audio.settings=prefs;dirty++;}
     void saveSettings(){
         changed();
         try{prefs.save(preferenceFile);}catch(IOException e){notice(t("settingsFailed"));}
@@ -231,7 +231,7 @@ final class PlayerModel {
     void useSuggestion(String text){editQuery(text);suggestDue=0;search();}
     void back(){
         if(screen.equals("comments")&&expandedComment!=null){expandedComment=null;dirty++;return;}
-        page(screen.equals("comments")?"lyrics":screen.equals("playlist")?library.from:screen.equals("playback")||screen.equals("login")?"settings":"home");
+        page(screen.equals("comments")?"lyrics":screen.equals("playlist")?library.from:screen.equals("playback")||screen.equals("colors")||screen.equals("login")?"settings":"home");
     }
     void recommend(){
         if(!discovery||library.recommended.request!=0)return;
@@ -462,8 +462,7 @@ final class PlayerModel {
         if(screen.equals("comments")&&track!=null)readComments(0);
     }
     void lyrics(String value){
-        if("mini".equals(value)){prefs.style=1;prefs.overlay=2;}
-        else if("full".equals(value)){prefs.style=2;prefs.overlay=2;}
+        if("mini".equals(value)||"full".equals(value))prefs.overlay=2;
         else if("off".equals(value))prefs.overlay=0;
         else prefs.overlay=prefs.overlay==2?1:2;
         saveSettings();

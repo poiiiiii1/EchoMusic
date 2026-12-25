@@ -96,7 +96,7 @@ public class Probe implements ClientModInitializer {
         }else if(step==10&&ticks>20&&(model.code!=null||ticks>250)){
             if(!new File("test-master").exists()){
                 check("QR "+(model.code!=null)+" status="+model.loginStatus);screen.close();
-                model.prefs.islandSize=2;model.prefs.overlay=3;model.prefs.style=2;model.prefs.lyricMix=0;
+                model.prefs.islandSize=2;model.prefs.overlay=3;model.prefs.lyricMix=0;
                 model.track=new PlayerModel.Song();model.track.id="1";model.track.name="晚风与星光";model.track.artist="EchoMusic";model.track.ms=180000;
                 var prev=new PlayerModel.Lyric();prev.text="在晚风吹来的时候";prev.at=0;
                 var line=new PlayerModel.Lyric();line.text="我收集了一整片星空";line.at=1000;

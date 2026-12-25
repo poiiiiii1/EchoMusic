@@ -25,7 +25,7 @@ public class ScaleBench {
         System.out.printf("160%% opening 400ms: %d repaints / 48 samples, %.2f ms paint time%n",count,spent/1e6);
         if(count!=1)throw new AssertionError("opening invalidates static content");
         var m=new PlayerModel(s->{},Runnable::run);
-        m.prefs.sounds=false;m.page("lyrics");m.prefs.style=2;
+        m.prefs.sounds=false;m.page("lyrics");
         m.track=new PlayerModel.Song();m.track.ms=180000;m.track.id="1";m.track.name="EchoMusic";m.track.artist="Test";
         m.lines=new ArrayList<>();
         for(int i=0;i<80;i++){

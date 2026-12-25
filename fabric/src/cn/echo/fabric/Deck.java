@@ -38,15 +38,44 @@ final class Deck {
     private boolean noticeDrawn;
     private boolean settled;
     boolean fast(){return s.preset==0;}
-    float phase(){return s.reduced?0:(PlayerModel.now()%600000)*.00034f;}
+    boolean violet(){return s.preset<=1;}
+    boolean night(){return s.dark();}
+    boolean reduced(){return s.reduced;}
+    private long phaseAt;
+    private double angle;
+    float phase(){
+        long tick=PlayerModel.now();
+        if(!s.reduced&&phaseAt!=0){
+            double speed=violet()?s.flow*.01:1.;
+            angle=(angle+(tick-phaseAt)*speed*(Math.PI*2/24000))%(Math.PI*2);
+        }
+        phaseAt=tick;
+        return (float)angle;
+    }
+    boolean lilac(){return s.scheme==0;}
+    int ambient(boolean end,float phase){return Palette.animated(s,end,phase);}
     private void surface(int x,int y,int w,int h,int r,Color color){
         pane.setBounds(x,y,w,h);radius=r;
         box(x,y,w,h,r,color);
+        if(painter!=null){painter.box(x,y,w,h,r,new Color(255,255,255,86),true);return;}
         g.setColor(new Color(255,255,255,86));g.draw(new RoundRectangle2D.Double(x+.5,y+.5,w-1.,h-1.,r*2.,r*2.));
     }
     final Chime sound=new Chime();
+    // Fabric 1.21.1 batches the same layout and hit targets used by the Java2D fallback.
+    interface Painter {
+        double scale();
+        void transition(String from,String to,Color tint,Color card);
+        void box(int x,int y,int w,int h,int radius,Color color,boolean border);
+        void gradient(int x,int y,int w,int h,int radius,Color a,Color b,int mode);
+        void text(String value,Font font,int x,int baseline,Color color,Rectangle2D clip);
+        void icon(String name,int x,int y,int size,Color color,double angle,double scale);
+        void art(BufferedImage image,int x,int y,int size,int radius,Color sub,Color raised,Color card);
+        void clip(Rectangle bounds);
+    }
+    Painter painter;
+    boolean fullMenu(){return !m.screen.equals("mini")&&!m.screen.equals("position");}
     private Graphics2D g;
-    private Color ink,sub,faint,card,raised,accent,onAccent,hover;
+    private Color ink,sub,faint,card,raised,accent,accentEnd,onAccent,hover;
     private BufferedImage old;
     static final String FONT=fontFamily();
     private static String fontFamily(){
@@ -68,6 +97,8 @@ final class Deck {
     private boolean focused=true;
     private DoubleConsumer drag;
     private int dragX,dragW;
+    private boolean editEnd;
+    private int pickerDrag;
     boolean inputFocus;
     Deck(PlayerModel model){m=model;s=m.prefs;}
     // Only dummy state on the loader worker. No live account, networking or GL calls.
@@ -105,7 +136,10 @@ final class Deck {
         int preset=s.preset;boolean night=s.dark();
         return ()->homeBackdrop=new Backdrop(width,height,preset,night);
     }
-    private void sidebarBase(){box(0,0,216,H,22,new Color(s.dark()?0x70101b2a:0x72eff6ff,true));}
+    private void sidebarBase(){
+        int tone=violet()?(s.dark()?0x761b1038:0x86f4efff):(s.dark()?0x70101b2a:0x72eff6ff);
+        box(0,0,216,H,22,new Color(tone,true));
+    }
     private void homeBase(){
         box(232,80,512,232,20,card);box(760,80,256,232,20,card);
         box(232,328,784,216,20,card);
@@ -117,38 +151,77 @@ final class Deck {
         sound.play(s,5);
     }
     String t(String key){return m.t(key);}
-    static String time(long ms){return String.format(Locale.ROOT,"%d:%02d",ms/60000,ms/1000%60);}
+    static String time(long ms){
+        long seconds=ms/1000%60;
+        return ms/60000+(seconds<10?":0":":")+seconds;
+    }
     static double spring(long ms,double k,double damping){
         double a=damping/2,b=Math.sqrt(k-a*a),t=Math.max(0,ms)/1000.;
         return 1-Math.exp(-a*t)*(Math.cos(b*t)+a/b*Math.sin(b*t));
     }
     private void colors(){
         boolean night=s.dark();
-        int[] dark={0x18212e,0x182331,0x101827,0x080e17,0x321c2b,0x32211b};
-        int[] light={0xeef2f6,0xe1efff,0xdce5ff,0xf9fbff,0xffe6f0,0xffefdb};
-        int[] vivid={0x82b8ff,0x64a8ff,0x98aaff,0x70f4da,0xff9fc8,0xffbf7b};
-        int[] deep={0x335f9e,0x145fc1,0x4458bb,0x004a44,0xa12760,0x984d10};
-        int alpha=new int[]{202,158,170,225,170,174}[s.preset];
+        int[] dark={0x20143c,0x21143f,0x101827,0x080e17,0x321c2b,0x32211b};
+        int[] light={0xf5f1ff,0xf8f6ff,0xdce5ff,0xf9fbff,0xffe6f0,0xffefdb};
+        int[] vivid={0xd4bdff,0xddc8ff,0x98aaff,0x70f4da,0xff9fc8,0xffbf7b};
+        int[] deep={0x6236c6,0x5928b9,0x4458bb,0x004a44,0xa12760,0x984d10};
+        int alpha=new int[]{149,122,170,225,170,174}[s.preset];
         tint=new Color((alpha<<24)|(night?dark:light)[s.preset],true);
         ink=new Color(night?0xf7fbff:0x13243b);sub=new Color(night?0xd5e1f1:0x334862);
         faint=sub;card=new Color(night?0x38132640:0x48ffffff,true);
         raised=new Color(night?0x30a5c8f3:0x73ffffff,true);
         accent=new Color((night?vivid:deep)[s.preset]);
         onAccent=new Color(night?0x0b192d:0xffffff);hover=new Color(night?0x26ffffff:0x18233d68,true);
+        if(violet()){
+            accent=Palette.accent(s,night,false);accentEnd=Palette.accent(s,night,true);
+            if(!lilac()){
+                Color hue=Palette.tone(s,s.scheme,false);
+                Color wash=Palette.mix(night?new Color(0x101325):Color.WHITE,hue,night?.18f:.085f);
+                tint=new Color((alpha<<24)|(wash.getRGB()&0xffffff),true);
+                card=new Color(night?0x49121a30:0x66ffffff,true);
+            }
+            ink=night?Color.WHITE:new Color(0x26174a);
+            sub=faint=new Color(night?0xede6ff:0x483866);
+            if(lilac())card=new Color(night?0x49201044:0x66ffffff,true);
+            raised=new Color(night?0x38dfcfff:0x90ffffff,true);
+            onAccent=night?new Color(0x261143):Color.WHITE;
+            hover=new Color(night?0x30f1eaff:0x1e6b32cd,true);
+        }
     }
     private Graphics2D begin(BufferedImage img,int w,int h){
         Graphics2D a=img.createGraphics();
         if(w!=W){a.setComposite(AlphaComposite.Clear);a.fillRect(0,0,img.getWidth(),img.getHeight());lastCanvas=null;}
-        a.setComposite(AlphaComposite.SrcOver);a.scale(img.getWidth()/(double)w,img.getHeight()/(double)h);
+        a.setComposite(AlphaComposite.SrcOver);
+        // The GPU uses a one-pixel scratch canvas. Measure with the same transform as its glyph atlas.
+        if(painter!=null)a.scale(painter.scale(),painter.scale());
+        else a.scale(img.getWidth()/(double)w,img.getHeight()/(double)h);
         a.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL,RenderingHints.VALUE_STROKE_PURE);
         a.setRenderingHint(RenderingHints.KEY_ANTIALIASING,RenderingHints.VALUE_ANTIALIAS_ON);
         a.setRenderingHint(RenderingHints.KEY_INTERPOLATION,RenderingHints.VALUE_INTERPOLATION_BILINEAR);
         a.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING,RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
         return a;
     }
-    private void box(int x,int y,int w,int h,int r,Color c){g.setColor(c);if(w>0&&h>0&&g.hitClip(x,y,w,h))g.fill(new RoundRectangle2D.Float(x,y,w,h,2*r,2*r));}
+    private void box(int x,int y,int w,int h,int r,Color c){
+        if(w<=0||h<=0)return;
+        if(violet()&&c==accent){gradient(x,y,w,h,r,c,accentEnd,Palette.LINEAR);return;}
+        if(painter!=null){painter.box(x,y,w,h,r,c,false);return;}
+        g.setColor(c);if(g.hitClip(x,y,w,h))g.fill(new RoundRectangle2D.Float(x,y,w,h,2*r,2*r));
+    }
+    private void gradient(int x,int y,int w,int h,int radius,Color a,Color b,int mode){
+        if(painter!=null){painter.gradient(x,y,w,h,radius,a,b,mode);return;}
+        if(!g.hitClip(x,y,w,h))return;
+        Shape rect=new RoundRectangle2D.Float(x,y,w,h,radius*2,radius*2);
+        if(mode==Palette.HUE){
+            g.setPaint(new LinearGradientPaint(x,y,x+w,y,new float[]{0,1/6f,2/6f,.5f,4/6f,5/6f,1},
+                new Color[]{Color.RED,Color.YELLOW,Color.GREEN,Color.CYAN,Color.BLUE,Color.MAGENTA,Color.RED}));
+        }else if(mode==Palette.SV){
+            g.setPaint(new GradientPaint(x,y,Color.WHITE,x+w,y,a));g.fill(rect);
+            g.setPaint(new GradientPaint(x,y,new Color(0,true),x,y+h,Color.BLACK));
+        }else g.setPaint(new GradientPaint(x,y,a,x+w,y,b));
+        g.fill(rect);
+    }
     private void text(String value,int x,int y,int max,int size,Color c){
-        if(value==null||value.isEmpty()||max<=0||!g.hitClip(x,y-size,max,size*2))return;
+        if(value==null||value.isEmpty()||max<=0||painter==null&&!g.hitClip(x,y-size,max,size*2))return;
         g.setFont(new Font(FONT,size>=16?Font.BOLD:Font.PLAIN,size));
         FontMetrics metrics=g.getFontMetrics();
         if(metrics.stringWidth(value)>max){
@@ -158,15 +231,24 @@ final class Deck {
             }
             value=value.substring(0,n)+"...";
         }
-        g.setColor(c);g.drawString(value,x,y+(metrics.getAscent()-metrics.getDescent())/2);
+        int baseline=y+(metrics.getAscent()-metrics.getDescent())/2;
+        if(painter!=null){painter.text(value,g.getFont(),x,baseline,c,null);return;}
+        g.setColor(c);g.drawString(value,x,baseline);
     }
     private void center(String value,int x,int y,int w,int size,Color c){
-        if(value==null||value.isEmpty()||!g.hitClip(x,y-size,w,size*2))return;
+        if(value==null||value.isEmpty()||painter==null&&!g.hitClip(x,y-size,w,size*2))return;
         int n=g.getFontMetrics(new Font(FONT,size>=16?Font.BOLD:Font.PLAIN,size)).stringWidth(value);
         text(value,x+Math.max(0,(w-n)/2),y,w,size,c);
     }
     private void icon(String name,int x,int y,int size,Color c){
         boolean animate=pulse>0&&pressed!=null&&pressed.contains(x+size/2,y+size/2)&&!name.equals("settings");
+        if(painter!=null){
+            double t=animate?Settings.unit((now-touch)/320.):0;
+            double gearTurn=name.equals("settings")&&!s.reduced?Settings.unit((now-gear)/310.):0;
+            double angle=animate?Math.PI*2*(1-Math.pow(1-t,3)):gearTurn<1?Math.PI*(1-Math.pow(1-gearTurn,3)):0;
+            painter.icon(name,x,y,size,c,angle,animate?1-.16*pulse:1);
+            return;
+        }
         if(!animate){Words.icon(g,name,x,y,size,c);return;}
         AffineTransform before=g.getTransform();
         g.translate(x+size*.5,y+size*.5);
@@ -177,6 +259,12 @@ final class Deck {
         g.setTransform(before);
     }
     private void art(BufferedImage im,int x,int y,int w,int r,boolean face){
+        if(painter!=null){
+            if(im==null)box(x,y,w,w,r,raised);
+            if(im!=null||!face)painter.art(im,x,y,w,r,sub,raised,card);
+            if(im==null)icon(face?"login":"wave",x+w/2-8,y+w/2-8,16,face?sub:ink);
+            return;
+        }
         if(!g.hitClip(x,y,w,w))return;
         if(im!=null){
             if(r==0){g.drawImage(im,x,y,w,w,null);return;}
@@ -209,9 +297,15 @@ final class Deck {
         }
     }
     private boolean hit(int x,int y,int w,int h,String label,Runnable run){
+        return hit(x,y,w,h,label,run,true);
+    }
+    private boolean option(int x,int y,int w,int h,Runnable run){
+        return hit(x,y,w,h,"",run,false);
+    }
+    private boolean hit(int x,int y,int w,int h,String label,Runnable run,boolean flash){
         if(run==null)return false;
         Hit target=new Hit(x,y,w,h,label,run);hits.add(target);
-        if(pulse>0&&target.equals(pressed)&&h>=24)box(x,y,w,h,Math.min(12,h/2),new Color(255,255,255,(int)(pulse*55)));
+        if(flash&&pulse>0&&target.equals(pressed)&&h>=24)box(x,y,w,h,Math.min(12,h/2),new Color(255,255,255,(int)(pulse*55)));
         boolean over=drag==null&&target.contains(mx,my);if(over)hint=label;return over;
     }
     private void button(String key,int x,int y,int w,boolean primary,Runnable run){
@@ -245,16 +339,45 @@ final class Deck {
     private final class Slide{
         Rectangle from,to;long since;
         Rectangle current(){
-            double k=s.reduced?1:spring(now-since,288,18);
-            int stretch=(int)(8*Math.sin(Math.PI*Settings.unit((now-since)/240.)));
-            if(s.reduced)stretch=0;
-            return new Rectangle((int)Math.round(from.x+(to.x-from.x)*k)-stretch/2,
-                (int)Math.round(from.y+(to.y-from.y)*k),(int)Math.round(from.width+(to.width-from.width)*k)+stretch,to.height);
+            double t=s.reduced?1:Settings.unit((now-since)/250.);
+            if(t>=1)return to;
+            double k=1-(1-t)*(1-t)*(1-t)*(1+2*t);
+            // The leading edge leaves first. Limit the stretch on long sidebar jumps.
+            double dx=to.getCenterX()-from.getCenterX(),dy=to.getCenterY()-from.getCenterY();
+            double wave=16*t*t*(1-t)*(1-t);
+            double width=from.width+(to.width-from.width)*k+wave*Math.min(to.width*.28,Math.abs(dx)*.25);
+            double height=from.height+(to.height-from.height)*k+wave*Math.min(to.height*.34,Math.abs(dy)*.26);
+            return new Rectangle((int)Math.round(from.getCenterX()+dx*k-width/2),
+                (int)Math.round(from.getCenterY()+dy*k-height/2),(int)Math.round(width),(int)Math.round(height));
         }
         void select(Rectangle dest){
             if(to==null)from=to=dest;
             if(!dest.equals(to)){from=current();to=dest;since=now;}
-            Rectangle a=current();box(a.x,a.y,a.width,a.height,12,accent);
+            Rectangle a=current();
+            if(!s.reduced&&now-since<250){
+                int glow=(int)(46*Math.sin(Math.PI*Settings.unit((now-since)/250.)));
+                box(a.x-3,a.y-3,a.width+6,a.height+6,15,new Color(accent.getRed(),accent.getGreen(),accent.getBlue(),glow));
+            }
+            box(a.x,a.y,a.width,a.height,12,accent);
+        }
+    }
+    // As a pill travels across a label, switch the foreground only inside its footprint.
+    private void slidingLabel(String value,int x,int y,int w,Rectangle pill,boolean centered){
+        if(centered){
+            int size=g.getFontMetrics(new Font(FONT,Font.PLAIN,14)).stringWidth(value);
+            x+=Math.max(0,(w-size)/2);
+            w=Math.min(w,size);
+        }
+        if(pill==null||!pill.intersects(x,y-10,w,20)){text(value,x,y,w,14,ink);return;}
+        if(pill.contains(x,y-10,w,20)){text(value,x,y,w,14,onAccent);return;}
+        text(value,x,y,w,14,ink);
+        if(painter!=null){
+            painter.clip(pill);
+            text(value,x,y,w,14,onAccent);
+            painter.clip(null);
+        }else{
+            Shape previous=g.getClip();
+            g.clip(pill);text(value,x,y,w,14,onAccent);g.setClip(previous);
         }
     }
     private final class Toggle{
@@ -264,7 +387,7 @@ final class Deck {
             if(target!=b){target=b;since=now;}
             double u=s.reduced||now-since>380?1:spring(now-since,300,20);
             if(u>=.5&&lit!=b){lit=b;mid=now;sound.play(s,b?3:6);}
-            double k=Settings.unit((now-mid)/220.);
+            double k=s.reduced?1:Settings.unit((now-mid)/220.);
             Color a=lit?raised:accent,c=lit?accent:raised;
             box(x,y,48,24,12,new Color((int)(a.getRed()*(1-k)+c.getRed()*k),(int)(a.getGreen()*(1-k)+c.getGreen()*k),(int)(a.getBlue()*(1-k)+c.getBlue()*k),(int)(a.getAlpha()*(1-k)+c.getAlpha()*k)));
             int grow=(int)Math.round(16*.08*Math.min(1,Math.abs(u-spring(now-since-8,300,20))*14));
@@ -278,14 +401,22 @@ final class Deck {
         if(change!=null)switches.computeIfAbsent(key,k->new Toggle(b)).draw(x+264,y+8,b);
         else text(t("unavailable"),x+220,y+20,100,12,sub);
     }
+    private void preference(String key,int x,int y,int width,String[] names,int selected,IntConsumer choose){
+        choice(key,x,y,width,names,selected,i->{choose.accept(i);m.saveSettings();});
+    }
     private void choice(String key,int x,int y,int width,String[] names,int selected,IntConsumer choose){
         int w=width/names.length;
         box(x,y,width,32,12,raised);
-        slides.computeIfAbsent(key,k->new Slide()).select(new Rectangle(x+selected*w,y,w,32));
+        Slide slide=slides.computeIfAbsent(key,k->new Slide());
+        slide.select(new Rectangle(x+selected*w,y,w,32));
+        Rectangle current=slide.current();
         for(int i=0;i<names.length;i++){
             int left=x+i*w,index=i;
-            if(hit(left,y,w,32,"",()->{cue=4;choose.accept(index);m.saveSettings();}))box(left,y,w,32,12,hover);
-            center(t(names[i]),left+4,y+16,w-8,14,slides.get(key).current().contains(left+w/2,y+16)?onAccent:ink);
+            if(option(left,y,w,32,()->{
+                cue=4;
+                choose.accept(index);
+            }))box(left,y,w,32,12,hover);
+            slidingLabel(t(names[i]),left+4,y+16,w-8,current,true);
         }
     }
     private void slider(String title,int x,int y,int w,int value,int min,int max,String unit,IntConsumer set){
@@ -301,7 +432,20 @@ final class Deck {
         }
     }
     void drag(int x){if(drag!=null)drag.accept(Settings.unit((x-dragX)/(double)dragW));}
-    void release(){if(drag!=null){drag=null;m.saveSettings();sound.play(s,13);}}
+    void drag(int x,int y){
+        if(pickerDrag==0){drag(x);return;}
+        double u=Settings.unit((x-632)/360.);
+        if(pickerDrag==1){
+            int saturation=(int)Math.round(100*u);
+            int value=(int)Math.round(100*(1-Settings.unit((y-202)/190.)));
+            if(editEnd){s.satB=saturation;s.lightB=value;}else{s.satA=saturation;s.lightA=value;}
+        }else{
+            int hue=(int)Math.round(360*u);
+            if(editEnd)s.hueB=hue;else s.hueA=hue;
+        }
+        m.dirty++;
+    }
+    void release(){if(drag!=null||pickerDrag!=0){drag=null;pickerDrag=0;m.saveSettings();sound.play(s,13);}}
     boolean click(int x,int y){
         touch=PlayerModel.now();sound.arm();mx=x;my=y;inputFocus=false;
         for(int i=hits.size()-1;i>=0;i--){
@@ -343,7 +487,7 @@ final class Deck {
             hash=31*hash+lyric+1;
             if(!s.reduced&&time-scrollAt<220)return hash*31+(int)time;
         }
-        if(time-animation<(s.reduced?60:500)||drag!=null)return hash*31+(int)time;
+        if(time-animation<(s.reduced?60:500)||drag!=null||pickerDrag!=0)return hash*31+(int)time;
         if(!mini){
             int hovered=0;
             for(int i=hits.size()-1;i>=0;i--){
@@ -381,8 +525,8 @@ final class Deck {
         long second=m.position()/1000;
         for(Hit a:hits)if(a.contains(x,y))next=a;
         Rectangle clip=null;
-        if(stable&&settled&&wasDark==s.dark()&&lastCanvas==image&&m.dirty==lastDirty&&page.equals(m.pageId())
-           &&notice==noticeDrawn){
+        if(painter==null&&stable&&settled&&wasDark==s.dark()&&lastCanvas==image&&m.dirty==lastDirty&&page.equals(m.pageId())
+           &&notice==noticeDrawn&&!m.screen.equals("colors")){
             if(drag!=null&&pressed!=null){
                 clip=new Rectangle(pressed.x-8,pressed.y-32,pressed.width+16,56);
             }else if(hoverArea!=null)clip=new Rectangle(hoverArea);
@@ -427,16 +571,24 @@ final class Deck {
         if(!page.equals(m.pageId())){
             settled=false;
             if(!page.isEmpty()&&!s.reduced){
-                if(old==null||old.getWidth()!=image.getWidth()||old.getHeight()!=image.getHeight())
-                    old=new BufferedImage(image.getWidth(),image.getHeight(),BufferedImage.TYPE_INT_ARGB);
-                Graphics2D save=old.createGraphics();save.setComposite(AlphaComposite.Src);
-                save.drawImage(image,0,0,null);save.dispose();turn=now;sound.play(s,10);
+                if(painter!=null)painter.transition(page,m.pageId(),tint,cardBase());
+                else {
+                    if(old==null||old.getWidth()!=image.getWidth()||old.getHeight()!=image.getHeight())
+                        old=new BufferedImage(image.getWidth(),image.getHeight(),BufferedImage.TYPE_INT_ARGB);
+                    Graphics2D save=old.createGraphics();save.setComposite(AlphaComposite.Src);
+                    save.drawImage(image,0,0,null);save.dispose();
+                }
+                turn=now;sound.play(s,10);
             }
             page=m.pageId();lyric=-1;inputFocus=page.equals("search");confirm=0;
         }
         if(m.track!=null&&!lastTrack.equals(m.track.id)){lastTrack=m.track.id;lyric=-1;}
         Graphics2D main=begin(image,W,H);
         designW=W;designH=H;g=main;
+        if(painter!=null){
+            cached=insideCard=false;
+            surface(0,0,W,H,22,tint);
+        }else{
         if(clip!=null)main.clip(clip);
         // Interior updates can replace both flat fills in a single opaque write to the ARGB raster.
         insideCard=clip!=null&&!m.screen.equals("home")&&new Rectangle(240,102,768,420).contains(clip);
@@ -457,11 +609,12 @@ final class Deck {
             surface(0,0,W,H,22,tint);
         }
         main.setComposite(AlphaComposite.SrcOver);
+        }
         nav();
         drawPage();
         long elapsed=now-turn;
         int fade=s.reduced?120:160;
-        if(turn!=0&&old!=null&&elapsed<fade&&!s.reduced){
+        if(painter==null&&turn!=0&&old!=null&&elapsed<fade&&!s.reduced){
             Graphics2D overlay=(Graphics2D)main.create();
             overlay.clipRect(232,24,784,520);
             overlay.setComposite(AlphaComposite.SrcOver.derive(1-elapsed/(float)fade));
@@ -478,7 +631,7 @@ final class Deck {
         }
         g.dispose();
     }
-    private boolean settingsPage(){return m.screen.equals("settings")||m.screen.equals("login")||m.screen.equals("playback");}
+    private boolean settingsPage(){return m.screen.equals("colors")||m.screen.equals("settings")||m.screen.equals("login")||m.screen.equals("playback");}
     private void nav(){
         if(!cached)sidebarBase();
         box(16,20,184,40,10,raised);
@@ -492,21 +645,25 @@ final class Deck {
         String selected=m.screen.equals("comments")?"lyrics":m.screen.equals("playlist")?"library":
             m.screen.equals("explore")&&m.library.feed==1?"ranks":m.screen;
         Slide slide=slides.computeIfAbsent("nav",k->new Slide());
-        for(int i=0;i<ids.length;i++)if(ids[i].equals(selected))slide.select(new Rectangle(16,ys[i],184,40));
+        Rectangle navPill=null;
+        for(int i=0;i<ids.length;i++)if(ids[i].equals(selected)){
+            slide.select(new Rectangle(16,ys[i],184,40));
+            navPill=slide.current();
+        }
         for(int i=0;i<ids.length;i++){
             String id=ids[i];int y=ys[i];
-            if(hit(16,y,184,40,"",()->{
+            if(option(16,y,184,40,()->{
                 if(id.equals("explore")||id.equals("ranks"))m.explore(id.equals("ranks")?1:0);else m.page(id);
             }))box(16,y,184,40,10,hover);
-            Color c=slide.to!=null&&Arrays.asList(ids).contains(selected)&&slide.current().contains(96,y+20)?onAccent:ink;
-            icon(id,30,y+10,20,c);text(t(id),64,y+20,128,14,c);
+            icon(id,30,y+10,20,navPill!=null&&navPill.contains(40,y+20)?onAccent:ink);
+            slidingLabel(t(id),64,y+20,128,navPill,false);
         }
         box(16,536,184,48,14,raised);
         tool("palette","theme",32,544,()->{s.theme=s.dark()?0:1;m.saveSettings();});
         tool("refresh","refresh",92,544,m::recommend);
         if(hit(148,540,44,40,t("settings"),()->{gear=PlayerModel.now();m.page("settings");}))box(148,540,44,40,10,hover);
         AffineTransform tr=g.getTransform();
-        if(!s.reduced&&now-gear<310)g.rotate(Math.PI*(1-Math.pow(1-Settings.unit((now-gear)/310.),3)),170,560);
+        if(painter==null&&!s.reduced&&now-gear<310)g.rotate(Math.PI*(1-Math.pow(1-Settings.unit((now-gear)/310.),3)),170,560);
         icon("settings",158,548,24,settingsPage()?accent:ink);g.setTransform(tr);
         art(m.portrait(m.avatar),24,608,36,18,true);
         text(m.logged?m.nick:t("guestName"),72,617,128,14,ink);
@@ -542,9 +699,9 @@ final class Deck {
             t(m.screen.equals("comments")?"lyrics":m.screen.equals("login")&&m.logged?"account":m.screen);
         if(settingsPage()){
             title=t("settings");
-            choice("settingsTabs",548,28,468,new String[]{"general","playback",m.logged?"account":"login"},
-                m.screen.equals("settings")?0:m.screen.equals("playback")?1:2,i->{
-                    String target=i==0?"settings":i==1?"playback":"login";
+            choice("settingsTabs",552,28,464,new String[]{"general","playback","colors",m.logged?"account":"login"},
+                m.screen.equals("settings")?0:m.screen.equals("playback")?1:m.screen.equals("colors")?2:3,i->{
+                    String target=i==0?"settings":i==1?"playback":i==2?"colors":"login";
                     if(!m.screen.equals(target))m.page(target);
                 });
         }else if(m.screen.equals("home"))title=t("welcome")+(m.logged?"  "+m.nick:"");
@@ -563,6 +720,7 @@ final class Deck {
         switch(m.screen){
             case "settings":settings();break;
             case "playback":playback();break;
+            case "colors":colorEditor();break;
             case "lyrics":lyrics();break;
             case "login":login();break;
             case "comments":comments();break;
@@ -692,28 +850,28 @@ final class Deck {
         Rectangle current=slide.current();
         for(int i=0;i<ids.length;i++){
             int left=x+i%cols*stride,top=y+i/cols*step,index=i;
-            if(hit(left,top,w,SMALL,"",()->{cue=4;change.accept(index);}))box(left,top,w,SMALL,M,hover);
-            center(t(ids[i]),left+XS,top+PAD,w-S,14,current.contains(left+w/2,top+PAD)?onAccent:ink);
+            if(option(left,top,w,SMALL,()->{cue=4;change.accept(index);}))box(left,top,w,SMALL,M,hover);
+            slidingLabel(t(ids[i]),left+XS,top+PAD,w-S,current,true);
         }
     }
     private void settings(){
         text(t("theme"),256,116,320,16,ink);
-        choice("theme",256,144,336,new String[]{"day","night","auto"},s.theme,i->s.theme=i);
+        preference("theme",256,144,336,new String[]{"day","night","auto"},s.theme,i->s.theme=i);
         slider("startDay",256,192,152,s.day,0,23,":00",v->s.day=v);
         slider("startNight",432,192,160,s.night,0,23,":00",v->s.night=v);
-        choice("lang",256,248,336,new String[]{"zh","en"},s.language,i->s.language=i);
+        preference("lang",256,248,336,new String[]{"zh","en"},s.language,i->s.language=i);
         slider("scale",256,300,336,s.uiScale,60,160,"%",v->s.uiScale=v);
         toggle("motion",256,352,s.reduced,()->{s.reduced=!s.reduced;m.saveSettings();});
         toggle("sound",256,400,s.sounds,()->{s.sounds=!s.sounds;m.saveSettings();});
         slider("level",256,460,336,s.effects,0,100,"%",v->s.effects=v);
         text(t("frameRate")+"   FPS",640,108,348,16,ink);
-        choice("fps",640,132,348,new String[]{"20","30","45","60","90","120"},s.fps,i->s.fps=i);
+        preference("fps",640,132,348,new String[]{"20","30","45","60","90","120"},s.fps,i->s.fps=i);
         text(t("look"),640,184,348,16,ink);
         grid("look",640,204,3,120,38,112,new String[]{"fast","soft","clearLook","contrast","rose","amber"},s.preset,i->{s.preset(i);m.saveSettings();});
         text(t("hudType"),640,296,348,16,ink);
-        choice("overlay",640,316,352,HUD,s.overlay,this::overlay);
+        preference("overlay",640,316,352,HUD,s.overlay,this::overlay);
         text(t("islandSize"),640,372,348,16,ink);
-        choice("islandSize",640,392,348,new String[]{"normal","large","larger"},s.islandSize,i->s.islandSize=i);
+        preference("islandSize",640,392,348,new String[]{"normal","large","larger"},s.islandSize,i->s.islandSize=i);
         text(t("islandStyle"),640,448,348,16,ink);
         String[] names={"compact","coverStyle","wordsStyle","vinyl","timeStyle"};
         for(int i=0;i<names.length;i++){
@@ -724,11 +882,66 @@ final class Deck {
             switches.computeIfAbsent(names[i],k->new Toggle(on)).draw(x+11,492,on);
         }
     }
+    private void scheme(int value){
+        if(!violet())s.preset(0);
+        s.scheme=value;
+        m.dirty++;
+    }
+    private void beginPick(int part){
+        scheme(Palette.CUSTOM);
+        cue=-1;pickerDrag=part;drag(mx,my);
+    }
+    private void colorEditor(){
+        text(t("schemes"),256,114,320,16,ink);
+        text(t("spectrum"),632,114,220,16,ink);
+        button("resetColors",872,98,120,false,()->{s.resetColors();scheme(0);editEnd=false;m.saveSettings();});
+        Slide selected=slides.computeIfAbsent("schemes",k->new Slide());
+        for(int i=0;i<=Palette.CUSTOM;i++){
+            int x=256+i%2*176,y=146+i/2*92;
+            box(x,y,164,80,12,raised);
+        }
+        if(violet())selected.select(new Rectangle(256+s.scheme%2*176,146+s.scheme/2*92,164,80));
+        for(int i=0;i<=Palette.CUSTOM;i++){
+            int x=256+i%2*176,y=146+i/2*92,index=i;
+            if(option(x,y,164,80,()->{cue=4;scheme(index);m.saveSettings();}))box(x,y,164,80,12,hover);
+            Color a=Palette.tone(s,i,false),b=Palette.tone(s,i,true);
+            gradient(x+10,y+10,144,34,8,a,b,i==Palette.RAINBOW?Palette.HUE:Palette.LINEAR);
+            slidingLabel(t("scheme"+i),x+4,y+61,156,violet()?selected.current():null,true);
+        }
+        slider("flowSpeed",256,434,340,s.flow,20,200,"%",v->s.flow=v);
+        text(t(s.reduced?"flowStill":"colorHelp"),256,502,352,13,sub);
+
+        Color a=Palette.tone(s,Palette.CUSTOM,false),b=Palette.tone(s,Palette.CUSTOM,true);
+        Slide stop=slides.computeIfAbsent("colorStop",k->new Slide());
+        box(632,146,360,40,12,raised);
+        stop.select(new Rectangle(editEnd?812:632,146,180,40));
+        for(int i=0;i<2;i++){
+            int x=632+i*180;boolean end=i==1;
+            if(option(x,146,180,40,()->{cue=4;editEnd=end;scheme(Palette.CUSTOM);m.saveSettings();}))box(x,146,180,40,12,hover);
+            Color c=end?b:a;
+            box(x+12,156,20,20,10,Color.WHITE);box(x+14,158,16,16,8,c);
+            String label=t(end?"colorB":"colorA")+"   #"+Integer.toHexString(c.getRGB()).substring(2).toUpperCase(Locale.ROOT);
+            slidingLabel(label,x+42,166,134,stop.current(),false);
+        }
+        int hue=editEnd?s.hueB:s.hueA,sat=editEnd?s.satB:s.satA,value=editEnd?s.lightB:s.lightA;
+        gradient(632,202,360,190,12,Color.getHSBColor(hue/360f,1,1),Color.BLACK,Palette.SV);
+        gradient(632,410,360,24,12,Color.WHITE,Color.WHITE,Palette.HUE);
+        hit(628,198,368,198,"",()->beginPick(1));
+        hit(628,406,368,32,"",()->beginPick(2));
+        marker(632+(int)Math.round(sat*3.6),392-(int)Math.round(value*1.9),editEnd?b:a);
+        marker(632+hue,422,Color.getHSBColor(hue/360f,1,1));
+        gradient(632,458,360,52,12,a,b,Palette.LINEAR);
+    }
+    private void marker(int x,int y,Color c){
+        box(x-10,y-10,20,20,10,new Color(0x88000000,true));
+        box(x-9,y-9,18,18,9,Color.WHITE);
+        box(x-6,y-6,12,12,6,c);
+    }
     private void overlay(int i){s.overlay=i;}
     private void playback(){
         text(t("space"),256,116,204,16,ink);
         button("resetSound",472,96,136,false,()->{s.resetSound();m.saveSettings();});
-        choice("direction",256,144,352,new String[]{"direction0","direction1","direction2","direction3"},s.direction,i->s.direction=i);
+        preference("direction",256,144,352,new String[]{"direction0","direction1","direction2","direction3"},s.direction,i->s.direction=i);
         slider("width",256,200,160,s.space,0,100,"%",v->s.space=v);
         slider("room",440,200,168,s.room,0,100,"%",v->s.room=v);
         slider("bass",256,264,160,s.bass,-6,6," dB",v->s.bass=v);
@@ -793,7 +1006,7 @@ final class Deck {
         if(m.turnAvailable(1))button("nextPage",856,488,136,false,()->m.turnComments(1));
     }
     private void lyrics(){
-        choice("hud",256,104,336,HUD,s.overlay,this::overlay);
+        preference("hud",256,104,336,HUD,s.overlay,this::overlay);
         button("follow",608,104,144,lyric<0,()->lyric=-1);
         button("move",768,104,112,false,()->{overlay(2);m.page("position");});
         button("reset",888,104,104,false,()->{s.x=.5;s.y=1;m.saveSettings();});
@@ -803,20 +1016,21 @@ final class Deck {
         int current=(int)Math.round(paintedPosition);
         if(lines.isEmpty())center(t("noWords"),256,284,736,16,sub);
         Shape prior=g.getClip();g.clipRect(256,144,736,288);
+        if(painter!=null)painter.clip(new Rectangle(256,144,736,288));
         for(int j=-3;j<=3;j++){
             int i=current+j;if(i<0||i>=lines.size())continue;
             PlayerModel.Lyric item=lines.get(i);int y=276+(int)Math.round((i-paintedPosition)*56);
             int top=Math.max(144,y-16),bottom=Math.min(432,y+36);
             if(top>=bottom)continue;
             if(hit(256,top,736,bottom-top,time(item.at),()->{if(m.solo){m.seek(item.at/(double)m.track.ms);lyric=-1;}else {lyric=i;scrollStart=i;}}))box(256,y-16,736,52,12,hover);
-            if(j==0&&i==m.index()&&s.style==2)Karaoke.paint(g,m,i,624,y,672,22,sub,accent);
+            if(j==0&&i==m.index())Karaoke.paint(g,m,i,624,y,672,22,sub,accent,painter);
             else center(item.text,288,y,672,j==0?20:14,j==0?ink:sub);
             center(m.paired(item),288,y+24,672,12,faint);
         }
         g.setClip(prior);
-        choice("mix",256,440,736,new String[]{"mix0","mix1","mix2","mix3"},s.lyricMix,i->{s.lyricMix=i;lyric=-1;});
-        choice("style",256,488,384,new String[]{"style0","style1","style2"},s.style,i->s.style=i);
-        slider("size",672,480,320,s.scale,60,160,"%",v->s.scale=v);
+        if(painter!=null)painter.clip(null);
+        preference("mix",256,440,736,new String[]{"mix0","mix1","mix2","mix3"},s.lyricMix,i->{s.lyricMix=i;lyric=-1;});
+        slider("size",256,480,736,s.scale,60,160,"%",v->s.scale=v);
     }
     private long modeUntil;
     private boolean oldSolo,oldMuted;
@@ -861,10 +1075,10 @@ final class Deck {
             }
         }else if(s.overlay==2&&!mini&&!closing){
             int idx=m.index();
-            surface(8,8,624,144,24,new Color(0xb014233a,true));
+            surface(8,8,624,144,24,new Color(violet()?0xc41d123a:0xb014233a,true));
             if(m.screen.equals("position"))center(t("drag"),32,80,576,16,Color.WHITE);
             else if(idx<0)center(m.track==null?t("lyrics"):m.track.name,32,80,576,20,Color.WHITE);
-            else Karaoke.rolling(g,m);
+            else Karaoke.rolling(g,m,violet()?Palette.accent(s,true,false):new Color(0x82ffdb));
         }else{
             double u=expansion(mini,since);
             boolean compact=s.has(Settings.COMPACT);

@@ -25,6 +25,9 @@ final class Karaoke {
         return (1-t)*(1-t)*(1-t);
     }
     static void paint(Graphics2D g,PlayerModel m,int index,int cx,int cy,int width,int size,Color idle,Color sung){
+        paint(g,m,index,cx,cy,width,size,idle,sung,null);
+    }
+    static void paint(Graphics2D g,PlayerModel m,int index,int cx,int cy,int width,int size,Color idle,Color sung,Deck.Painter painter){
         List<PlayerModel.Lyric> list=m.displayedLines();
         if(index<0||index>=list.size())return;
         PlayerModel.Lyric row=list.get(index);
@@ -42,13 +45,19 @@ final class Karaoke {
         double edge=left+(right-left)*(b-cut)/Math.max(1,next-cut);
         int x=full<=width?cx-full/2:cx-width/2-(int)Math.min(full-width,Math.max(0,edge-width*.6));
         int y=cy+(fm.getAscent()-fm.getDescent())/2;
+        if(painter!=null){
+            Rectangle2D visible=new Rectangle2D.Double(cx-width/2,cy-size,width,2*size);
+            painter.text(str,font,x,y,idle,visible);
+            painter.text(str,font,x,y,sung,visible.createIntersection(new Rectangle2D.Double(x,cy-size,edge,2*size)));
+            return;
+        }
         Shape clip=g.getClip();
         g.clipRect(cx-width/2,cy-size,width,2*size);
         g.setColor(idle);g.drawString(str,x,y);
         g.clip(new Rectangle2D.Double(x,cy-size,edge,2*size));g.setColor(sung);g.drawString(str,x,y);
         g.setClip(clip);
     }
-    static void rolling(Graphics2D g,PlayerModel m){
+    static void rolling(Graphics2D g,PlayerModel m,Color sung){
         int current=m.index();
         if(current<0)return;
         int step=52;
@@ -58,14 +67,11 @@ final class Karaoke {
         for(int i=Math.max(0,current-2);i<=Math.min(current+1,rows.size()-1);i++){
             int y=76+(int)Math.round((i-current+shift)*step);
             if(y<0||y>160)continue;
-            if(i==current&&(m.prefs.style!=0)){
-                paint(g,m,i,320,y,592,26,new Color(0xffafbdbe,true),new Color(0xff82ffdb,true));
+            if(i==current){
+                paint(g,m,i,320,y,592,26,new Color(0xffafbdbe,true),sung);
                 String pair=m.paired(rows.get(i));
                 if(!pair.isEmpty())caption(g,pair,y+26,14,208);
-            }else if(i==current){
-                caption(g,rows.get(i).text,y,26,255);
-                String pair=m.paired(rows.get(i));if(!pair.isEmpty())caption(g,pair,y+26,14,208);
-            }else if(m.prefs.style!=1)caption(g,rows.get(i).text,y,16,Math.max(0,239-Math.abs(y-76)));
+            }else caption(g,rows.get(i).text,y,16,Math.max(0,239-Math.abs(y-76)));
         }
         g.setClip(clip);
     }
