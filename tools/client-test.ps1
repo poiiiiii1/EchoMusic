@@ -1,16 +1,23 @@
-param([switch]$Start,[switch]$VanillaMenu,[string]$TestVersion,[switch]$Performance)
+param([switch]$Start,[switch]$VanillaMenu,[string]$TestVersion,[switch]$Performance,[switch]$Beta)
 $ErrorActionPreference='Stop'
+if($Beta -and !$Performance){throw '-Beta requires -Performance'}
 Set-Location (Join-Path $PSScriptRoot '..')
 $mc="$env:USERPROFILE\Desktop\mc\.minecraft"
 $v='1.21.1-Fabric 0.20.1'
 $game="$mc\versions\$v"
 $d="$pwd\build\qa21"
+$version=(Get-Content 'fabric\resources\fabric.mod.json' -Raw | ConvertFrom-Json).version
+if($TestVersion){$version=$TestVersion}
 $probe='Probe'
 $username='EchoTester'
 if($VanillaMenu){$d+='-vanilla';$probe='VanillaMenu';$username='EchoMenuQA'}
 if($Performance){
  if($VanillaMenu){throw 'Select either -Performance or -VanillaMenu'}
  $d+='-perf';$probe='PerformanceProbe';$username='EchoPerfQA'
+ if($Beta){
+  $d+='-beta'
+  if($version -match '-beta\.(\d+)$' -and $Matches[1] -ne '1'){$d+=$Matches[1]}
+ }
 }
 $jdk="$env:USERPROFILE\.jdks\ms-21.0.12.1\bin"
 $profile=Get-Content "$game\$v.json" -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -25,8 +32,6 @@ $cp=($paths+@("$game\$v.jar")) -join ';'
 New-Item -ItemType Directory "$d\mods","$d\meta","$d\probe" -Force | Out-Null
 Set-Content "$d\isolated-test" 'localhost only'
 Copy-Item -LiteralPath "$game\mods\fabric-api-0.116.19+1.21.1.jar" -Destination "$d\mods" -Force
-$version=(Get-Content 'fabric\resources\fabric.mod.json' -Raw | ConvertFrom-Json).version
-if($TestVersion){$version=$TestVersion}
 $mod="EchoMusic-Fabric-1.21.1-$version.jar"
 Get-ChildItem -LiteralPath "$d\mods" -Filter 'EchoMusic-Fabric-*.jar' | Where-Object Name -ne $mod | ForEach-Object {
  Move-Item -LiteralPath $_.FullName -Destination "$($_.FullName).disabled" -Force
@@ -39,11 +44,15 @@ if($Performance){
  # The normal player JAR remains untouched, including its renderer and frame limit.
  $screen=Get-Content 'fabric\src\cn\echo\fabric\PlayerScreen.java' -Raw -Encoding UTF8
  $focus='GLFW.glfwGetWindowAttrib(client.getWindow().getHandle(),GLFW.GLFW_FOCUSED)!=0'
- if(!$screen.Contains($focus) -or !$screen.Contains('stamp,interval,im->{')){throw 'Check the PlayerScreen performance instrumentation'}
+ if(!$screen.Contains($focus) -or !$screen.Contains('stamp,interval,im->{') -or !$screen.Contains('surface.paint(ctx,x,y,w,h,opacity);')){throw 'Check the PlayerScreen performance instrumentation'}
  $screen=$screen.Replace('PlayerScreen','PerfScreen').Replace($focus,'true').Replace('stamp,interval,im->{','stamp,interval,im->{ PerformanceProbe.repaint();')
+ $cursor='int px=px(mx),py=py(my);'
+ if(!$screen.Contains($cursor)){throw 'Check the PlayerScreen pointer instrumentation'}
+ $screen=$screen.Replace($cursor,'int px=PerformanceProbe.pointerX>=0?PerformanceProbe.pointerX:px(mx),py=PerformanceProbe.pointerX>=0?PerformanceProbe.pointerY:py(my);')
  $screen=$screen.Replace('surface.paint(ctx,x,y,w,h,opacity);','surface.paint(ctx,x,y,w,h,opacity); PerformanceProbe.rendered(client);')
  Set-Content "$d\PerfScreen.java" -Value $screen -Encoding utf8NoBOM
  $sources+="$d\PerfScreen.java"
+ $sources+="tests\fabric\TabEdges.java"
 }
 if($VanillaMenu){
  $descriptor.entrypoints.client=@('cn.echo.fabric.VanillaMenu')
@@ -67,6 +76,7 @@ $arg=@('-Xmx1000M','-Xms128M','-XX:ActiveProcessorCount=4','-Djava.awt.headless=
 if($Performance){
  $arg[$arg.IndexOf('--width')+1]='1840'
  $arg[$arg.IndexOf('--height')+1]='1152'
+ if($Beta){$arg=@('-Dechomusic.qa.beta=true')+$arg}
 }
 $a=($arg | ForEach-Object {'"'+$_+'"'}) -join ' '
 $p=Start-Process -FilePath "$jdk\java.exe" -WorkingDirectory $d -ArgumentList $a -WindowStyle Hidden -PassThru -RedirectStandardOutput "$d\qa.out" -RedirectStandardError "$d\qa.err"

@@ -20,6 +20,7 @@ final class Audio {
     volatile String error="";
     volatile boolean playing;
     private volatile int epoch;
+    private volatile int seekVersion;
     private volatile SourceDataLine line;
     private volatile InputStream source;
     private volatile Process decoderProcess;
@@ -49,6 +50,8 @@ final class Audio {
     void sync(long ms,boolean pause){
         offset=ms;anchor=now();paused=pause;
     }
+    // The decoder owns the output queue. Discard it before restarting a paused line.
+    void seek(long ms,boolean pause){sync(ms,pause);seekVersion++;}
     long target(){return offset+(paused?0:Math.max(0,now()-anchor));}
     void stop(){
         ++epoch;
@@ -154,7 +157,14 @@ final class Audio {
         }else if(FFMPEG!=null)decodeExternal(in,token,monitor);
         else throw new UnsupportedAudioFileException();
     }
-    interface Monitor {void write(double position,int count)throws Exception;}
+    interface Monitor {
+        void write(double position,int count)throws Exception;
+        default void flush(){}
+    }
+    private static void flush(SourceDataLine out,Monitor monitor){
+        if(out!=null)out.flush();
+        if(monitor!=null)monitor.flush();
+    }
     void decodeExternal(InputStream compressed,int token,Monitor monitor)throws Exception{
         decodeExternal(compressed,token,monitor,false);
     }
@@ -239,10 +249,14 @@ final class Audio {
             byte[] buf=new byte[Math.max(frameSize,rate/50*frameSize)];
             double cursor=0;
             boolean held=false;
+            int seen=seekVersion;
             while(epoch==token){
                 if(paused){
                     if(!held&&output!=null)output.stop();
                     held=true;playing=false;Thread.sleep(18);continue;
+                }
+                if(seen!=seekVersion){
+                    seen=seekVersion;flush(output,monitor);dsp=new SoundStage(rate);
                 }
                 if(held){if(output!=null&&started)output.start();held=false;}
                 long at=target();
@@ -312,11 +326,15 @@ final class Audio {
         Decoder decoder=new Decoder();SourceDataLine out=null;
         byte[] pcm=new byte[9216];SoundStage dsp=null;
         double cursor=0;boolean held=false;
+        int seen=seekVersion;
         try {
             while(epoch==token){
                 if(paused){
                     if(!held && out!=null)out.stop();
                     held=true;playing=false;Thread.sleep(18);continue;
+                }
+                if(seen!=seekVersion){
+                    seen=seekVersion;flush(out,monitor);dsp=null;
                 }
                 if(held){if(out!=null)out.start();held=false;}
                 long at=target();

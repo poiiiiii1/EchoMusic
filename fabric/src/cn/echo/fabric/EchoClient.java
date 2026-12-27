@@ -20,6 +20,7 @@ public final class EchoClient implements ClientModInitializer {
     private PlayerModel model;
     private Deck art;
     private final Surface hud=new Surface("lyrics");
+    private final HudClock hudClock=new HudClock();
     private int direction=-1;
     private float origin;
     private final Surface menu=new Surface("player");
@@ -101,8 +102,6 @@ public final class EchoClient implements ClientModInitializer {
         boolean closing=art.folding();
         if(!closing&&model.prefs.overlay==0)return;
         boolean island=closing||model.prefs.overlay==1;
-        net.minecraft.item.ItemStack stack=mc.player.getMainHandStack();
-        int blocks=island&&stack.getItem() instanceof net.minecraft.item.BlockItem?stack.getCount():0;
         int progress=-1;
         if(island&&mc.player.currentScreenHandler instanceof net.minecraft.screen.GenericContainerScreenHandler){
             net.minecraft.screen.GenericContainerScreenHandler chest=(net.minecraft.screen.GenericContainerScreenHandler)mc.player.currentScreenHandler;
@@ -112,7 +111,7 @@ public final class EchoClient implements ClientModInitializer {
         }
         if(mc.currentScreen!=null&&progress<0)return;
         boolean module=island&&art.module();
-        if(!closing&&!module&&blocks==0&&progress<0&&(model.track==null||model.audio.paused||model.muted))return;
+        if(!closing&&!module&&progress<0&&(model.track==null||model.audio.paused||model.muted))return;
         net.minecraft.client.util.Window win=mc.getWindow();
         int sw=win.getScaledWidth(),sh=win.getScaledHeight();
         boolean songCard=!closing&&model.prefs.overlay==3;
@@ -121,10 +120,9 @@ public final class EchoClient implements ClientModInitializer {
         int x=songCard?0:island?(sw-w)/2:(int)((sw-w)*model.prefs.x);
         int y=island||songCard?4:(int)((sh-h-32)*model.prefs.y);
         int percent=progress;
-        boolean timed=(!island&&!songCard)||(island&&model.prefs.has(Settings.WORDS));
-        int tick=closing?(int)PlayerModel.now():timed?(int)(model.position()/8):(int)(model.position()/1000);
+        int stamp=hudClock.stamp(model,closing,module,progress,PlayerModel.now());
         hud.style(art);
-        hud.draw(ctx,x,y,w,h,model.dirty+31*model.index()+blocks*1000+progress+(module?100000:0)+tick,model.prefs.interval(),
-            im->art.hud(im,false,blocks,percent,0));
+        hud.draw(ctx,x,y,w,h,stamp,model.prefs.interval(),
+            im->art.hud(im,hudClock,percent));
     }
 }

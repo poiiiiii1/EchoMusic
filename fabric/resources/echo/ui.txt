@@ -1,4 +1,12 @@
-home|主页|Home
+home|首页|Home
+blur|实时背景模糊|Live background blur
+upNext|接下来播放|Up next
+emptyQueue|下一首，等你来点|Choose the next track
+unmute|恢复本机声音|Unmute
+skipNow|切歌|Skip
+voteSkip|投票切歌|Vote to skip
+display|显示|Display
+bilingual|双语|Bilingual
 search|搜索|Search
 explore|发现音乐|Discover
 library|我的歌单|My playlists
@@ -129,7 +137,6 @@ dj|驻场 DJ|Resident DJ
 admin|管理员|Admin
 limit|同时点歌|Song limit
 left|今日剩余插队|Priority left
-blocks|块|blocks
 chest|开箱进度|Container
 copy|粘贴|Paste
 connected|已连接|Connected
@@ -229,21 +236,20 @@ loadingAudio|正在加载音源|Loading audio
 drag|拖动歌词后松开鼠标保存|Drag and release to save
 frameRate|界面帧率上限|UI frame limit
 look|玻璃样式|Glass style
-fast|流畅紫光|Violet Lite
-soft|紫晶玻璃|Amethyst
-clearLook|极光霜蓝|Aurora
+fast|流畅|Lite
+soft|晶透|Crystal
+clearLook|磨砂|Frosted
 contrast|高对比|Contrast
 islandSize|灵动岛大小|Island size
 normal|标准|Regular
 large|大号|Large
 larger|特大|Extra large
 islandStyle|灵动岛样式 · 可多选|Island components
-compact|简约|Compact
 coverStyle|封面|Artwork
 wordsStyle|逐字歌词|Karaoke
 fixed|固定歌词|Fixed lyrics
-rose|玫瑰雾|Rose
-amber|暖琥珀|Amber
+rose|雾面|Matte
+amber|柔光|Soft Glow
 songCard|歌曲卡片|Song card
 vinyl|唱片|Vinyl
 timeStyle|进度|Time

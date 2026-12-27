@@ -30,11 +30,11 @@ public class ClientTest {
         var im=new BufferedImage(1040,672,BufferedImage.TYPE_INT_ARGB);
         m.prefs.sounds=false;
         art.menu(im,0,0,true);ImageIO.write(im,"png",new File("build/fabric/menu.png"));
-        check(art.click(270,596)&&m.screen.equals("lyrics"),"open lyrics");
+        check(art.click(270,620)&&m.screen.equals("lyrics"),"open lyrics");
         art.menu(im,0,0,true);art.wheel(1);
         check(art.click(528,276),"select lyric");
         m.discovery=true;
-        check(art.click(940,44)&&m.screen.equals("comments"),"comments nested in lyrics");
+        check(art.click(574,44)&&m.screen.equals("comments"),"comments nested in lyrics");
         check(!Arrays.asList(Deck.NAV).contains("comments"),"removed from sidebar");
         var timed=new PlayerModel.Lyric();timed.text="你好";timed.at=510;
         timed.words=new int[]{510,300,1,1050,500,2};
@@ -48,14 +48,16 @@ public class ClientTest {
         ui.page("settings");view.menu(im,0,0,true);
         check(view.click(850,148)&&Settings.FPS[ui.prefs.fps]==60,"change UI cap");
         check(view.click(660,224)&&ui.prefs.preset==0,"fast preset");
-        check(view.click(942,408)&&ui.prefs.islandScale()==170,"extra large island");
+        for(int i=0;i<3;i++)
+            check(view.click(698+i*116,408)&&ui.prefs.islandScale()==120+i*25,"island size "+i);
         for(int i=0;i<6;i++){
             check(view.click(686+(i%3)*120,220+(i/3)*38)&&ui.prefs.preset==i,"glass preset "+i);
         }
         int mask=Settings.COVER;
-        for(int i=0;i<5;i++){
-            mask^=1<<i;
-            check(view.click(675+70*i,484)&&ui.prefs.parts()==mask,"island layout "+i);
+        int[] parts={Settings.COVER,Settings.WORDS,Settings.VINYL,Settings.TIME};
+        for(int i=0;i<parts.length;i++){
+            mask^=parts[i];
+            check(view.click(683+87*i,504)&&ui.prefs.parts()==mask,"island layout "+i);
         }
         check(view.click(946,332)&&ui.prefs.overlay==3,"song card HUD");
         check(view.click(854,332)&&ui.prefs.overlay==2,"fixed HUD");
@@ -64,11 +66,13 @@ public class ClientTest {
         for(int i=0;i<=Palette.CUSTOM;i++){
             check(view.click(320+176*(i%2),180+92*(i/2))&&ui.prefs.scheme==i,"color preset "+i);
         }
-        check(view.click(752,422),"start hue");view.release();
+        check(view.click(749,420),"start hue");view.release();
         check(ui.prefs.hueA==120&&ui.prefs.hueB==190,"independent start color");
-        check(view.click(912,164)&&view.click(700,422),"end hue");view.drag(812,422);view.release();
-        check(view.click(800,247),"color saturation and value");view.drag(902,297);view.release();
+        check(view.click(912,164)&&view.click(700,422),"end hue");view.drag(808,420);view.release();
+        check(view.click(800,247),"color saturation and value");view.drag(896,296);view.release();
         check(ui.prefs.satB==75&&ui.prefs.lightB==50&&ui.prefs.hueB==180&&ui.prefs.hueA==120,"two-axis picker");
+        check(view.click(476,464),"start speed slider");view.drag(605,464);view.release();
+        check(ui.prefs.flow==500,"maximum gradient speed");
         var settingsPath=java.nio.file.Files.createTempFile("echo-colors",".json");
         try{
             ui.prefs.save(settingsPath);
@@ -76,9 +80,9 @@ public class ClientTest {
             check(loaded.scheme==Palette.CUSTOM&&loaded.hueA==120&&loaded.satB==75&&loaded.lightB==50,"save custom colors");
             java.nio.file.Files.writeString(settingsPath,"{\"style\":1,\"scheme\":999,\"hueA\":-4,\"flow\":500}");
             loaded=Settings.load(settingsPath);
-            check(loaded.hueA==0&&loaded.flow==200&&loaded.scheme==Palette.CUSTOM,"load old settings and clamp color ranges");
+            check(loaded.hueA==0&&loaded.flow==500&&loaded.scheme==Palette.CUSTOM,"load old settings and clamp color ranges");
         }finally{java.nio.file.Files.deleteIfExists(settingsPath);}
-        check(view.click(926,114)&&ui.prefs.scheme==0&&ui.prefs.hueB==190&&ui.prefs.parts()==mask,"reset only colors");
+        check(view.click(926,114)&&ui.prefs.scheme==0&&ui.prefs.flow==100&&ui.prefs.hueB==190&&ui.prefs.parts()==mask,"reset only colors");
         ui.back();check(ui.screen.equals("settings"),"back from color picker");
         ui.lyrics("mini");check(ui.prefs.overlay==2,"legacy mini command uses karaoke");
         ui.lyrics("full");check(ui.prefs.overlay==2,"legacy full command uses karaoke");
@@ -94,7 +98,7 @@ public class ClientTest {
         var paint=m.cover.createGraphics();paint.setColor(java.awt.Color.MAGENTA);paint.fillRect(0,0,64,64);paint.dispose();
         for(int bits=0;bits<32;bits++){
             m.prefs.islandParts=bits;
-            art.hud(combined,false,0,-1,0);
+            art.hud(combined,false,-1,0);
             if(m.prefs.has(Settings.COVER)&&m.prefs.has(Settings.VINYL)){
                 int start=art.pane.x;
                 check(combined.getRGB(start+52,56)==0xffff00ff,"combined cover");
@@ -130,8 +134,8 @@ public class ClientTest {
         m.commentSort(true);check(m.comments.rows.size()==10&&m.scroll==3,"switching back restores loaded comments");
         m.page("home");art.menu(im,0,0,true);
         var hud=new BufferedImage(960,240,BufferedImage.TYPE_INT_ARGB);
-        m.prefs.overlay=2;art.hud(hud,false,0,-1,0);ImageIO.write(hud,"png",new File("build/fabric/lyrics.png"));
-        art.menu(im,0,0,true);check(art.click(170,560)&&m.screen.equals("settings"),"settings gear");art.menu(im,0,0,true);check(art.click(944,44)&&m.screen.equals("login")&&m.qrSeq>0,"login button");
+        m.prefs.overlay=2;art.hud(hud,false,-1,0);ImageIO.write(hud,"png",new File("build/fabric/lyrics.png"));
+        art.menu(im,0,0,true);check(art.click(98,470)&&m.screen.equals("settings"),"settings gear");art.menu(im,0,0,true);check(art.click(944,44)&&m.screen.equals("login")&&m.qrSeq>0,"login button");
         m.response(JsonParser.parseString("{\"op\":\"check\",\"seq\":0,\"code\":803}").getAsJsonObject());
         state.addProperty("logged",true);state.addProperty("seq",3);
         state.add("member",JsonParser.parseString("{\"nick\":\"测试\",\"tier\":\"SVIP\"}"));

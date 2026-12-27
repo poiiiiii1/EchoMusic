@@ -20,10 +20,14 @@ final class Surface {
     private final GlassRenderer glass=new GlassRenderer();
     private java.nio.IntBuffer buffer;
     private GpuMenu menu;
-    private boolean menuFailed,hardware;
+    private boolean menuFailed,hardware,blur;
     private int targetWidth,targetHeight;
     private long resizeAt;
-    void style(Deck deck){this.deck=deck;}
+    void style(Deck deck){
+        this.deck=deck;
+        // Switch tint and background together, even inside the current frame interval.
+        if(blur!=deck.blur()){blur=deck.blur();invalidate();}
+    }
     Surface(String name){id=Identifier.of("echomusic",name);}
     void draw(DrawContext ctx,int left,int top,int w,int h,int stamp,int interval,Consumer<BufferedImage> render){
         hardware=false;
@@ -44,7 +48,7 @@ final class Surface {
         if(small)reserve(baseWidth,baseHeight);
         else tryMenu((int)Math.round(baseWidth*window.getScaleFactor()),
                      (int)Math.round(baseHeight*window.getScaleFactor()),null);
-        glass.warm();
+        if(art.blur())glass.warm();
     }
     private void reserve(int baseW,int baseH){
         MinecraftClient mc=MinecraftClient.getInstance();
@@ -95,13 +99,13 @@ final class Surface {
         if(needsFrame(stamp,interval,now)){
             schedule(stamp,interval,now,full);
             render.accept(canvas);
-            if(deck!=null)glass.capture(deck);
+            if(blur)glass.capture(deck);
             int[] px=((DataBufferInt)canvas.getRaster().getDataBuffer()).getData();
             java.awt.Rectangle rect=full||deck==null?null:deck.damage;
-            int first=rect==null?0:Math.max(0,rect.y*th/Deck.H-2);
-            int end=rect==null?th:Math.min(th,(rect.y+rect.height)*th/Deck.H+3);
-            int x0=rect==null?0:Math.max(0,rect.x*tw/Deck.W-2);
-            int x1=rect==null?tw:Math.min(tw,(rect.x+rect.width)*tw/Deck.W+3);
+            int first=rect==null?0:Math.max(0,(int)(rect.y*th/deck.designH)-2);
+            int end=rect==null?th:Math.min(th,(int)(rect.getMaxY()*th/deck.designH)+3);
+            int x0=rect==null?0:Math.max(0,(int)(rect.x*tw/deck.designW)-2);
+            int x1=rect==null?tw:Math.min(tw,(int)(rect.getMaxX()*tw/deck.designW)+3);
             int top=0,bottom=th,left=0,right=tw;
             if(!full){
                 top=th;bottom=0;left=tw;right=0;
@@ -149,7 +153,7 @@ final class Surface {
             if(render==null)menu.warm(Math.max(1,w),Math.max(1,h));
             else{
                 menu.update(w,h,deck,render);
-                glass.capture(deck);
+                if(blur)glass.capture(deck);
             }
             return true;
         }catch(RuntimeException failure){
@@ -166,8 +170,8 @@ final class Surface {
         float a=(float)Settings.unit(opacity);
         RenderSystem.setShaderColor(1,1,1,a);
         RenderSystem.enableBlend();RenderSystem.defaultBlendFunc();
-        glass.draw(deck,left,top,w,h,a);
-        if(hardware)menu.draw(left,top,w,h,a);
+        if(blur)glass.draw(deck,left,top,w,h,a);
+        if(hardware)menu.draw(deck,left,top,w,h,a);
         else ctx.drawTexture(id,left,top,w,h,u,0f,canvas.getWidth(),canvas.getHeight(),canvas.getWidth(),canvas.getHeight());
         RenderSystem.disableBlend();
         RenderSystem.setShaderColor(1,1,1,1);
@@ -176,7 +180,7 @@ final class Surface {
         if(!RenderSystem.isOnRenderThread()){RenderSystem.recordRenderCall(this::release);return;}
         releaseRaster();
         if(menu!=null)menu.close();
-        menu=null;hardware=false;menuFailed=false;targetWidth=targetHeight=0;deck=null;nextFrame=0;
+        menu=null;hardware=false;menuFailed=false;blur=false;targetWidth=targetHeight=0;deck=null;nextFrame=0;
         glass.close();
     }
     private void releaseRaster(){

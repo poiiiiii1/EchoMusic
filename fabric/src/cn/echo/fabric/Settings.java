@@ -10,7 +10,8 @@ final class Settings {
     private static final Gson GSON=new Gson();
     int theme=1, scale=100, uiScale=100, quality=2, lyricMix=2, volume=54, order;
     int overlay=1,day=7,night=19,language,effects=35;
-    boolean reduced,sounds=true;
+    boolean reduced,sounds=true,blur=true;
+    static final int FLOW_MIN=20,FLOW_MAX=500;
     int scheme,flow=100;
     // Separate HSV components preserve the chosen hue even at black or white.
     int hueA=260,satA=65,lightA=100,hueB=190,satB=48,lightB=100;
@@ -20,10 +21,11 @@ final class Settings {
     }
     static final int[] FPS={20,30,45,60,90,120};
     int fps=1,preset=1,islandSize=1,islandStyle=1;
-    static final int COMPACT=1,COVER=2,WORDS=4,VINYL=8,TIME=16;
-    private static final int[] LEGACY={COMPACT,COVER,WORDS,VINYL,COVER|TIME};
+    // Keep the original bit positions so existing component selections survive upgrades.
+    static final int COVER=2,WORDS=4,VINYL=8,TIME=16;
+    private static final int[] LEGACY={0,COVER,WORDS,VINYL,COVER|TIME};
     int islandParts=-1;
-    int parts(){return islandParts<0?LEGACY[clamp(islandStyle,0,4)]:islandParts&31;}
+    int parts(){return islandParts<0?LEGACY[clamp(islandStyle,0,4)]:islandParts&(COVER|WORDS|VINYL|TIME);}
     boolean has(int flag){return (parts()&flag)!=0;}
     void flip(int flag){islandParts=parts()^flag;}
     void resetSound(){direction=room=bass=treble=0;space=64;bearing=0;}
@@ -48,10 +50,11 @@ final class Settings {
         direction=clamp(direction,0,3);overlay=clamp(overlay,0,3);order=clamp(order,0,3);
         fps=clamp(fps,0,FPS.length-1);preset=clamp(preset,0,5);
         islandSize=clamp(islandSize,0,2);islandStyle=clamp(islandStyle,0,4);
+        islandParts=parts();
         day=clamp(day,0,23);night=clamp(night,0,23);
         theme=clamp(theme,0,2);effects=clamp(effects,0,100);
         language=clamp(language,0,1);uiScale=clamp(uiScale,60,160);scale=clamp(scale,60,160);
-        scheme=clamp(scheme,0,Palette.CUSTOM);flow=clamp(flow,20,200);
+        scheme=clamp(scheme,0,Palette.CUSTOM);flow=clamp(flow,FLOW_MIN,FLOW_MAX);
         hueA=clamp(hueA,0,360);satA=clamp(satA,0,100);lightA=clamp(lightA,0,100);
         hueB=clamp(hueB,0,360);satB=clamp(satB,0,100);lightB=clamp(lightB,0,100);
         quality=clamp(quality,0,QUALITY_IDS.length-1);

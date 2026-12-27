@@ -26,6 +26,7 @@ final class PlayerScreen extends Screen {
     @Override public boolean shouldPause(){return false;}
     @Override public void close(){
         if(closingAt!=0)return;
+        deck.cancelScrub();
         if(m.prefs.reduced||!deck.fullMenu()||openness<=0){super.close();return;}
         deck.release();resizing=false;
         closeFrom=openness;
@@ -69,7 +70,7 @@ final class PlayerScreen extends Screen {
         int stamp=deck.frameKey(px,py,mini);
         surface.style(deck);
         if(closingAt==0)surface.prepare(nativeW,nativeH,stamp,interval,im->{
-            if(mini||position)deck.hud(im,mini,0,-1,opened);else deck.menu(im,px,py,focus);
+            if(mini||position)deck.hud(im,mini,-1,opened);else deck.menu(im,px,py,focus);
         });
         surface.paint(ctx,x,y,w,h,opacity);
     }
@@ -80,7 +81,7 @@ final class PlayerScreen extends Screen {
         if(m.screen.equals("position")){moving=true;return true;}
         if(a<x||a>x+w||b<y||b>y+h){close();return true;}
         oldX=m.prefs.x;oldY=m.prefs.y;priorOverlay=m.prefs.overlay;
-        resizing=m.screen.equals("settings")&&px(a)>=256&&px(a)<=592&&py(b)>=320&&py(b)<=340;
+        resizing=m.screen.equals("settings")&&px(a)>=Deck.LEFT&&px(a)<=Deck.LEFT+Deck.COLUMN&&py(b)>=320&&py(b)<=340;
         return deck.click(px(a),py(b));
     }
     @Override public boolean mouseDragged(double a,double b,int button,double dx,double dy){
@@ -91,11 +92,11 @@ final class PlayerScreen extends Screen {
         return true;
     }
     @Override public boolean mouseReleased(double a,double b,int button){
-        if(moving){moving=false;m.saveSettings();m.page("lyrics");}
+        if(moving){moving=false;m.saveSettings();deck.endPosition();}
         resizing=false;deck.release();return true;
     }
     @Override public boolean mouseScrolled(double a,double b,double dx,double dy){
-        if(closingAt==0&&dy!=0)deck.wheel(dy<0?1:-1);return true;
+        if(closingAt==0&&dy!=0)deck.wheel(-dy);return true;
     }
     private void input(String part){
         String q=(m.query+part).replaceAll("\\p{Cntrl}","");
@@ -115,7 +116,9 @@ final class PlayerScreen extends Screen {
         }
         if(key==GLFW.GLFW_KEY_F8||key==GLFW.GLFW_KEY_F9){close();return true;}
         if(key==GLFW.GLFW_KEY_ESCAPE){
-            if(m.screen.equals("position")){m.prefs.overlay=priorOverlay;m.prefs.x=oldX;m.prefs.y=oldY;moving=false;m.page("lyrics");}
+            deck.cancelScrub();
+            if(deck.dismissDisplay())return true;
+            if(m.screen.equals("position")){m.prefs.overlay=priorOverlay;m.prefs.x=oldX;m.prefs.y=oldY;moving=false;deck.endPosition();}
             else if(m.screen.equals("home")||m.screen.equals("mini"))close();else m.back();
             return true;
         }
@@ -133,5 +136,5 @@ final class PlayerScreen extends Screen {
         if(key==GLFW.GLFW_KEY_SPACE)m.playPause();
         return super.keyPressed(key,scancode,mods);
     }
-    @Override public void removed(){if(m.screen.equals("mini"))deck.fold(opened);if(m.screen.equals("position"))m.page("lyrics");deck.release();m.cancelQr();deck.sound.play(m.prefs,7);}
+    @Override public void removed(){if(m.screen.equals("mini"))deck.fold(opened);if(m.screen.equals("position"))deck.endPosition();deck.cancelScrub();deck.release();m.cancelQr();deck.sound.play(m.prefs,7);}
 }

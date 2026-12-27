@@ -18,7 +18,7 @@ final class MenuAtlas {
     static final int SIZE=2048;
     record Tile(int x,int y,int w,int h,int dx,int dy){}
     private record Label(String value,Font font,int offset){}
-    private record Icon(String name,int size){}
+    private record Icon(String from,String to,int size,int action,int highlight){}
     private record Disc(int size,Color sub,Color raised,Color card){}
     private static final class Shelf {
         final int y,height;
@@ -134,14 +134,14 @@ final class MenuAtlas {
         Tile tile=upload(bitmap,dx,dy);
         tiles.put(key,tile);return tile;
     }
-    Tile icon(String name,int size){
-        Icon key=new Icon(name,size);
+    Tile icon(String from,String to,int size,int action,int highlight){
+        Icon key=new Icon(from,to,size,action,highlight);
         Tile cached=tiles.get(key);
         if(cached!=null)return touch(cached);
         int side=(int)Math.ceil(scale*size)+4;
         BufferedImage bitmap=new BufferedImage(side+2,side+2,BufferedImage.TYPE_INT_ARGB_PRE);
         Graphics2D g=brush(bitmap,-2,-2);
-        Words.icon(g,name,0,0,size,Color.WHITE);g.dispose();
+        Words.transition(g,from,to,0,0,size,Color.WHITE,action,highlight);g.dispose();
         Tile tile=upload(bitmap,-2,-2);
         tiles.put(key,tile);return tile;
     }
@@ -152,7 +152,7 @@ final class MenuAtlas {
         int side=Math.max(1,(int)Math.round(size*scale));
         BufferedImage bitmap=new BufferedImage(side+2,side+2,BufferedImage.TYPE_INT_ARGB_PRE);
         Graphics2D g=bitmap.createGraphics();
-        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION,RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION,Deck.interpolation(image,side));
         g.drawImage(image,1,1,side,side,null);g.dispose();
         Tile tile=upload(bitmap,0,0);
         sizes.put(size,tile);return tile;

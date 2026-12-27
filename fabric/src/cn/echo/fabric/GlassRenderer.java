@@ -7,7 +7,7 @@ final class GlassRenderer {
     int program,vao,fbo,tex;
     private int storageWidth,storageHeight;
     boolean failed;
-    int parameters,opacityUniform,sceneWindow,palette,toneA,toneB;
+    int parameters,opacityUniform,sceneWindow,night,toneA,toneB;
     void warm(){
         if(program!=0||failed)return;
         try{init();}catch(RuntimeException e){failed=true;System.err.println("EchoMusic glass fallback: "+e);}
@@ -31,9 +31,7 @@ final class GlassRenderer {
             out vec4 taps;
             flat out vec2 upper;
             out vec2 centered;
-            out vec4 highlights;
-            out vec3 light;
-            flat out vec4 orbit;
+            flat out vec2 orbit;
             void main(){
                 vec2 uv=vec2((gl_VertexID<<1)&2,gl_VertexID&2);
                 gl_Position=vec4(uv*2.-1.,0.,1.);
@@ -41,10 +39,7 @@ final class GlassRenderer {
                 taps=vec4((at-.55)*windowSize.xy,(at+.55)*windowSize.xy);
                 upper=(windowSize.zw-.5)*windowSize.xy;
                 centered=(uv-.5)*params.xy;
-                orbit=vec4(sin(params.w),cos(params.w),sin(params.w*2.),cos(params.w*2.));
-                vec2 drift=.016*orbit.xy;
-                highlights=vec4(uv-vec2(.18,.9)-drift,uv-vec2(.86,.22)+drift);
-                light=mix(vec3(.28,.46,.92),vec3(.88,.96,1.),.5*(1.-uv.x+uv.y));
+                orbit=vec2(sin(params.w),cos(params.w));
             }
             """);
         int f=shader(GL_FRAGMENT_SHADER,"""
@@ -55,33 +50,53 @@ final class GlassRenderer {
             in vec4 taps;
             flat in vec2 upper;
             in vec2 centered;
-            in vec4 highlights;
-            in vec3 light;
-            flat in vec4 orbit;
-            uniform int palette;
+            flat in vec2 orbit;
+            uniform bool night;
             uniform vec3 toneA,toneB;
             out vec4 result;
             float bloom(vec2 p){
                 float w=max(0.,1.-dot(p,p));
                 return w*w;
             }
-            // The colour moves independently from the cached text and the live scene.
-            vec3 prism(vec3 sceneColor,vec2 p){
-                float violet=bloom((p-vec2(.21,.81)-orbit.xy*vec2(.25,.18))*vec2(1.44,1.65));
-                float blush=bloom((p-vec2(.80,.12)+orbit.yx*vec2(.23,.22))*vec2(1.66,1.9));
-                float ice=bloom((p-vec2(.87,.81)-orbit.zw*vec2(.14,.2))*vec2(1.8,1.5));
-                float bend=p.x-.54-.22*orbit.x;
-                float lane=p.y-.45-.28*orbit.y-bend*(.52+.32*orbit.z)-bend*bend*.84;
-                float pearl=bloom(vec2(bend*.93,lane*3.6));
-                vec3 hue=vec3(.21,.065,.54)+violet*vec3(.49,.18,.72)
-                        +blush*vec3(.77,.24,.28)+ice*vec3(.01,.48,.58);
-                if(palette>=3){
-                    float across=clamp(.1+.8*p.x+.21*orbit.x+.26*(blush-violet)+.17*orbit.w*(2.*p.y-1.),0.,1.);
-                    hue=mix(toneA,toneB,across)*(.66+.41*max(max(violet,ice),blush));
-                }
-                hue=mix(hue,vec3(1.,.97,1.),.64*pearl);
-                if(palette==2||palette==4)hue=mix(hue,vec3(.97,.94,1.),.55);
-                return mix(sceneColor,min(hue,vec3(1.)),.42+.30*max(max(violet,ice),max(blush,pearl)));
+            // Keep the pools under the text much softer than the rim, even on a bright scene.
+            vec3 pane(vec3 sceneColor,vec2 p){
+                float a=bloom((p-vec2(.23,.75)-orbit*vec2(.24,.21))*vec2(1.55,1.8));
+                float b=bloom((p-vec2(.77,.25)+orbit.yx*vec2(.23,.21))*vec2(1.55,1.8));
+                vec3 hue=mix(toneA,toneB,clamp(.1+.8*p.x+.34*(b-a),0.,1.));
+                vec3 tint=mix(vec3(night?.03:.93),hue,.075+.32*max(a,b));
+                return mix(sceneColor,tint,.71);
+            }
+            // Measure clockwise from the top, including the quarter-circle on a pill HUD.
+            // Approximate its angle without per-fragment trigonometry.
+            float perimeter(float depth){
+                vec2 inset=max(params.xy*.5-max(depth,params.z),vec2(0.));
+                vec2 corner=max(abs(centered)-inset,vec2(0.));
+                float u=corner.x/max(.001,corner.x+corner.y);
+                float arc=1.5707963*max(0.,params.z-depth);
+                float distance=min(abs(centered.x),inset.x)+max(0.,inset.y-abs(centered.y))
+                              +arc*mix(u,smoothstep(0.,1.,u),.36);
+                float t=.25*distance/(inset.x+inset.y+arc);
+                if(centered.y<0.)t=.5-t;
+                return centered.x<0.?1.-t:t;
+            }
+            vec3 reflection(vec3 c,float depth,float width){
+                float turn=perimeter(depth)-.08-params.w/6.2831853;
+                float x=fract(2.*turn+.5)-.5;
+                float tail=1.-smoothstep(0.,.34,abs(x+.075));
+                float head=1.-smoothstep(0.,.116,abs(x));
+                float glint=1.-smoothstep(0.,.045,abs(x));
+                float across=smoothstep(.14,.36,abs(fract(turn+.5)-.5));
+                vec3 hue=mix(toneA,toneB,across);
+                // A dark bevel under the day glint and a lifted one at night keep
+                // even white-on-white or black-on-black custom endpoints visible.
+                float luma=dot(hue,vec3(.213,.715,.072));
+                vec3 edge=night?mix(hue,vec3(1.),max(0.,.66-luma)):hue*(1.-.72*luma);
+                float reach=1.-depth/width;
+                float bevel=1.-smoothstep(0.,max(4.,min(width*.5,params.z*.7)),depth);
+                float line=1.-smoothstep(0.,clamp(params.z*.16,2.,5.),depth);
+                float glow=reach*reach*(.30*tail+.20*head)+bevel*(.07+.37*head);
+                c=mix(c,edge,glow);
+                return mix(c,mix(edge,vec3(1.),.8),line*(.16+.18*tail+.6*glint));
             }
             void main(){
                 vec2 q=abs(centered)-params.xy*.5+params.z;
@@ -92,21 +107,10 @@ final class GlassRenderer {
                 vec4 t=min(taps,upper.xyxy);
                 vec3 c=.25*(texture(scene,t.zw).rgb+texture(scene,t.xy).rgb+
                            texture(scene,t.zy).rgb+texture(scene,t.xw).rgb);
-                vec3 rim=vec3(.92,.98,1.);
-                if(palette!=0){
-                    c=prism(c,centered/params.xy+.5);
-                    // A thin rotating highlight gives the glass a visible light source even on dark terrain.
-                    vec2 p=centered/params.xy;
-                    float beam=clamp(.5+dot(p,orbit.zw),0.,1.);
-                    rim=mix(palette>=3?mix(toneA,toneB,beam):vec3(.56,.34,1.),vec3(1.,.97,1.),beam);
-                    float edge=max(0.,1.+d/max(5.,params.z*.68));
-                    c=mix(c,rim,edge*edge*(.12+.33*beam));
-                }else{
-                    float glow=max(0.,1.-length(highlights.xy)*2.);
-                    float blue=max(0.,1.-length(highlights.zw)*2.3);
-                    c=mix(c,light,.13+.22*glow+.14*blue);
-                }
-                result=vec4(mix(c,rim,smoothstep(-1.6,0.,d)*.65),coverage*opacity);
+                c=pane(c,centered/params.xy+.5);
+                float reach=min(params.y*.22,params.z*3.);
+                if(-d<reach)c=reflection(c,max(0.,-d),reach);
+                result=vec4(c,coverage*opacity);
             }
             """);
         program=glCreateProgram();glAttachShader(program,v);glAttachShader(program,f);
@@ -115,7 +119,7 @@ final class GlassRenderer {
         opacityUniform=glGetUniformLocation(program,"opacity");
         sceneWindow=glGetUniformLocation(program,"windowSize");
         parameters=glGetUniformLocation(program,"params");
-        palette=glGetUniformLocation(program,"palette");
+        night=glGetUniformLocation(program,"night");
         toneA=glGetUniformLocation(program,"toneA");toneB=glGetUniformLocation(program,"toneB");
         vao=glGenVertexArrays();fbo=glGenFramebuffers();tex=glGenTextures();
     }
@@ -149,7 +153,7 @@ final class GlassRenderer {
             glBindTexture(GL_TEXTURE_2D,tex);
             glBindFramebuffer(GL_READ_FRAMEBUFFER,draw);
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER,fbo);
-            int div=deck.fast()?3:2;
+            int div=deck.fast()?4:2;
             int w=Math.max(1,rw/div),h=Math.max(1,rh/div);
             // Reserve the outer canvas once. Opening and closing the island only change the blit.
             if(storageWidth<w||storageHeight<h){
@@ -168,12 +172,9 @@ final class GlassRenderer {
             glViewport(x,y,rw,rh);glUseProgram(program);glBindVertexArray(vao);
             glUniform1f(opacityUniform,opacity);
             float phase=deck.phase();
-            int style=deck.violet()?(deck.night()?1:2)+(deck.lilac()?0:2):0;
-            glUniform1i(palette,style);
-            if(style>=3){
-                setTint(toneA,deck.ambient(false,phase));
-                setTint(toneB,deck.ambient(true,phase));
-            }
+            glUniform1i(night,deck.night()?1:0);
+            setTint(toneA,deck.ambient(false,phase));
+            setTint(toneB,deck.ambient(true,phase));
             glUniform4f(sceneWindow,1f/storageWidth,1f/storageHeight,w,h);
             glUniform4f(parameters,rw,rh,(float)(radius*width*sx/designW),phase);
             glDrawArrays(GL_TRIANGLES,0,3);

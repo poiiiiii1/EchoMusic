@@ -31,7 +31,7 @@ final class PlayerModel {
     int revision=-1,serial=-1,scroll,dirty;
     long nextState,noticeUntil,nextCheck,transition,latestReply;
     int request,streamSeq,qrSeq,checkSeq,searchSeq,accountSeq,soloSeq,actualBitrate,coverVersion;
-    long qualityDue,suggestDue;
+    long qualityDue,suggestDue,soloDeadline;
     int suggestSeq;
     boolean qualityLevels;
     boolean discovery,hotComments=true;
@@ -49,6 +49,9 @@ final class PlayerModel {
     private int attempted=-1, nextQuality=-1,coverSeq;
     private String qualityFailure="",coverUrl="";
     private boolean readingMedia;
+    private long nextSoloRequest,soloExpires;
+    private String soloUrl="",soloFormat="";
+    private boolean reopenedSolo,soloRetried;
     String actualLevel="",qualityReason="";
     private int hotSeq,mutationSeq;
     List<String> trending=Collections.emptyList();
@@ -133,6 +136,13 @@ final class PlayerModel {
                 if(screen.equals("search")&&library.available&&!query.trim().isEmpty())
                     suggestSeq=send("suggest","q",query.trim());
             }
+            if(solo&&track!=null&&!audio.paused&&audio.target()>=track.ms){
+                audio.stop();audio.sync(track.ms,true);dirty++;
+                // An outstanding refresh of the finished song must not block the next one.
+                if((soloSeq!=0||qualityDue!=0)&&track.id().equals(soloTarget))resetQuality();
+                if(soloSeq==0&&qualityDue==0)advance(1,true);
+            }
+            checkSoloDeadline(ms);
             if(qualityDue!=0&&ms>=qualityDue){
                 qualityDue=0;
                 if(solo&&!soloTarget.isEmpty())sendSolo(soloTarget);
@@ -141,17 +151,18 @@ final class PlayerModel {
             if(readingMedia&&!audio.error.isEmpty()&&streamSeq==0&&soloSeq==0){
                 String failure=audio.error;
                 readingMedia=false;
-                if(canLower())audio.stop();
-                qualityFailed(failure);
+                if(reopenedSolo){
+                    // A signed URL can stop working before its advertised expiry.
+                    refreshSoloSource();
+                }else{
+                    if(canLower())audio.stop();
+                    qualityFailed(failure);
+                }
             }
             if(readingMedia&&audio.playing)failures=0;
             if(readingMedia&&audio.playing&&!qualityFailure.isEmpty()){
                 notice(t("fallback")+"   "+qualityLabel());
                 qualityFailure="";
-            }
-            if(solo&&track!=null&&!audio.paused&&audio.target()>=track.ms){
-                audio.stop();audio.sync(track.ms,true);dirty++;
-                if(soloSeq==0&&qualityDue==0)advance(1,true);
             }
         }
     }
@@ -336,7 +347,19 @@ final class PlayerModel {
         if(track==null||muted||streamSeq!=0)return;
         resetQuality();sendStream();
     }
+    private void forgetSoloSource(){
+        soloUrl=soloFormat="";soloExpires=0;reopenedSolo=false;
+    }
+    private void refreshSoloSource(){
+        audio.stop();forgetSoloSource();readingMedia=false;
+        nextQuality=attempted;sendSolo(soloTarget);
+    }
+    private void resetSoloSession(){
+        if(!solo)return;
+        audio.stop();resetQuality();nextAuto=0;listSeq=0;
+    }
     private void resetQuality(){
+        forgetSoloSource();soloRetried=false;
         qualityReason="";
         qualityDue=0;streamSeq=soloSeq=0;attempted=nextQuality=-1;readingMedia=false;qualityFailure="";
     }
@@ -354,6 +377,7 @@ final class PlayerModel {
     }
     private boolean canLower(){return qualityLevels&&attempted>0;}
     private void qualityFailed(String failure){
+        forgetSoloSource();soloRetried=false;
         if(canLower()){
             nextQuality=attempted>2&&failure.contains("-460")?2:attempted==9?4:attempted>4?3:attempted-1;
             if(qualityReason.isEmpty())qualityReason=t("quality"+attempted)+"   "+failure;
@@ -416,10 +440,24 @@ final class PlayerModel {
         selectSolo(personalList.get(next).id());
     }
     void seek(double fraction){
-        if(!solo||track==null)return;
-        nextAuto=0;
-        audio.stop();audio.sync((long)(Settings.unit(fraction)*Math.max(0,track.ms-50)),audio.paused);
-        resetQuality();soloTarget=track.id();qualityDue=now()+760;dirty++;
+        if(!connected||!solo||!playback||track==null||track.ms<=0)return;
+        checkSoloDeadline(now());
+        boolean waiting=soloSeq!=0||qualityDue!=0;
+        if(waiting&&!track.id().equals(soloTarget))return;
+        nextAuto=0;dirty++;
+        long at=(long)(Settings.unit(fraction)*Math.max(0,track.ms-50));
+        boolean forward=at>=audio.target();
+        audio.seek(at,audio.paused);
+        if(!waiting&&readingMedia&&track.id().equals(soloTarget)){
+            // Expiry limits opening a URL. The active decoder can still skip ahead in its own stream.
+            if(forward&&audio.error.isEmpty())return;
+            if(!audio.error.isEmpty()||soloUrl.isEmpty()||System.currentTimeMillis()>=soloExpires)
+                refreshSoloSource();
+            else {reopenedSolo=true;audio.play(soloUrl,soloFormat);}
+            return;
+        }
+        audio.stop();
+        if(!waiting)selectSolo(track.id());
     }
     private void remember(Song song){
         if(song==null)return;
@@ -432,7 +470,23 @@ final class PlayerModel {
         nextAuto=0;
         resetQuality();soloTarget=id;sendSolo(id);
     }
+    private void checkSoloDeadline(long ms){
+        if(soloSeq==0||ms<soloDeadline)return;
+        soloSeq=0;
+        if(soloRetried){
+            // Keep the displayed Play button and the clock in sync after a failed cold seek.
+            if(!audio.playing&&!audio.paused)audio.sync(position(),true);
+            error=t("timeout");notice(error);
+        }else{
+            // The server's packet limit can silently discard a request before it reaches the bridge.
+            soloRetried=true;nextQuality=attempted;sendSolo(soloTarget);
+        }
+    }
     private void sendSolo(String id){
+        if(!connected||!solo||!playback)return;
+        long ms=now();
+        if(ms<nextSoloRequest){qualityDue=nextSoloRequest;dirty++;return;}
+        nextSoloRequest=ms+720;soloDeadline=ms+16000;
         beginAttempt();
         soloSeq=send("solo","id",id,"br",bitrate(),"level",requestedQuality());dirty++;
     }
@@ -477,9 +531,10 @@ final class PlayerModel {
         if(!lines.isEmpty())return lines;
         return translated;
     }
-    int index(){
+    int index(){return index(position());}
+    int index(long position){
         List<Lyric> display=displayedLines();
-        long pos=position()+60;
+        long pos=position+60;
         int lo=0,hi=display.size();
         while(lo<hi){int mid=(lo+hi)>>>1;if(display.get(mid).at<=pos)lo=mid+1;else hi=mid;}
         return lo-1;
@@ -575,7 +630,8 @@ final class PlayerModel {
             if(likeRows)for(Song row:library.selections.rows)liked.add(row.id());
             dirty++;return;
         }
-        if((op.equals("stream")&&seq!=streamSeq)||(op.equals("solo")&&seq!=soloSeq)||(op.equals("qr")&&seq!=qrSeq)||
+        if(op.equals("solo")&&(seq<=0||seq!=soloSeq||!connected||!solo||!playback))return;
+        if((op.equals("stream")&&seq!=streamSeq)||(op.equals("qr")&&seq!=qrSeq)||
            (op.equals("check")&&seq!=checkSeq)||(op.equals("search")&&seq!=searchSeq))return;
         if(!op.equals("state")&&!op.equals("changed"))dirty++;
         if(d.has("error")){
@@ -612,7 +668,7 @@ final class PlayerModel {
                 int r=d.get("rev").getAsInt(),next=d.get("serial").getAsInt();
                 boolean switched=serial!=next,wasLogged=logged;
                 boolean wasRemembering=rememberLogin,wasSaved=savedLogin,wasEnabled=rememberEnabled,wasAvailable=rememberAvailable;
-                String previousTier=tier,previousNick=nick;
+                String previousTier=tier,previousNick=nick,previousMe=me;
                 boolean wasAdmin=admin,hadPlayback=playback;
                 logged=d.get("logged").getAsBoolean();admin=d.get("admin").getAsBoolean();me=str(d,"me");
                 rememberLogin=d.has("rememberLogin")&&d.get("rememberLogin").getAsBoolean();
@@ -630,6 +686,10 @@ final class PlayerModel {
                 boolean albums=d.has("library")&&d.get("library").getAsInt()>=1;
                 if(albums!=library.available){library.available=albums;dirty++;}
                 if(wasLogged&&!logged){clearAccount();}
+                if(solo&&(wasLogged!=logged||!previousMe.equals(me)||hadPlayback!=playback)){
+                    resetSoloSession();
+                    if(playback&&track!=null)selectSolo(track.id());
+                }
                 if(wasLogged&&!logged&&screen.equals("login")&&qrSeq==0)qr();
                 if(!wasLogged&&logged&&screen.equals("library"))browsePage(0);
                 if(!logged){tier="";nick="";}else memberData(d);
@@ -646,10 +706,7 @@ final class PlayerModel {
                     }
                     revision=r;serial=next;
                 }else if(r!=revision){nextState=0;return;}
-                if(solo){
-                    if(wasLogged!=logged&&track!=null){audio.stop();soloSeq=0;selectSolo(track.id());}
-                    return;
-                }
+                if(solo)return;
                 boolean paused=d.get("paused").getAsBoolean();
                 if(audio.paused!=paused)dirty++;
                 audio.sync(d.get("position").getAsLong(),paused);
@@ -664,10 +721,9 @@ final class PlayerModel {
             }
             break;
             case "solo": {
-                soloSeq=0;
-                if(!solo)return;
-                nextAuto=0;
                 Song next=gson.fromJson(d.get("track"),Song.class);
+                if(next==null||!soloTarget.equals(next.id()))return;
+                soloSeq=0;soloRetried=false;nextAuto=0;
                 if(track==null||!track.id().equals(next.id())){
                     resetTrack(next,Arrays.asList(gson.fromJson(d.get("lines"),Lyric[].class)));
                     audio.sync(0,false);
@@ -690,6 +746,7 @@ final class PlayerModel {
             case "check": {
                 int status=d.get("code").getAsInt();
                 if(status==803){
+                    resetSoloSession();
                     qrSeq=checkSeq=0;nextCheck=0;code=null;nextState=0;
                     savedLogin=d.has("savedLogin")&&d.get("savedLogin").getAsBoolean();
                     page("home");notice(savedLogin?t("savedLogin"):rememberEnabled?t("saveFailed"):t("sessionLogin"));
@@ -701,7 +758,7 @@ final class PlayerModel {
             break;
             case "member": {memberData(d);notice(tier.isEmpty()?t("pendingPlan"):tier);nextState=0;}
             break;
-            case "logout": {rememberEnabled=savedLogin=false;clearAccount();page("home");nextState=0;notice(t("signedOut"));}
+            case "logout": {rememberEnabled=savedLogin=false;resetSoloSession();clearAccount();page("home");nextState=0;notice(t("signedOut"));}
             break;
             default: {if(d.has("message"))notice(str(d,"message"));nextState=0;}
         }
@@ -711,7 +768,11 @@ final class PlayerModel {
         return data==null?Collections.emptyList():Arrays.asList(data);
     }
     private void playSource(JsonObject data){
-        String format=str(data,"format");
+        String format=str(data,"format"),url=str(data,"url");
+        if(solo&&data.has("expires")&&!data.get("expires").isJsonNull()){
+            soloExpires=data.get("expires").getAsLong();
+            soloUrl=url;soloFormat=format;
+        }
         audio.duration=track==null?0:track.ms;
         actualBitrate=data.has("br")?data.get("br").getAsInt():0;
         actualLevel=str(data,"level");
@@ -719,7 +780,7 @@ final class PlayerModel {
         if(qualityReason.isEmpty()&&!requestedQuality().isEmpty()&&!requestedQuality().equals(actualLevel))
             qualityReason=actualLevel.isEmpty()?t("unspecified"):t("different");
         error="";
-        audio.play(str(data,"url"),format);
+        audio.play(url,format);
         readingMedia=true;
     }
     String qualityLabel(){
